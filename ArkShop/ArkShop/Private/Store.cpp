@@ -377,7 +377,7 @@ namespace ArkShop::Store
 
 		if (DBHelper::IsPlayerExists(steam_id))
 		{
-			auto items_list = config["ShopItems"];
+			const auto& items_list = config["ShopItems"];
 
 			auto item_entry_iter = items_list.find(item_id.ToString());
 			if (item_entry_iter == items_list.end())
@@ -569,7 +569,7 @@ namespace ArkShop::Store
 			return;
 		}
 
-		auto items_list = config["ShopItems"];
+		const auto& items_list = config["ShopItems"];
 
 		const int items_per_page = GetItemsPerPage();
 		const float display_time = config["General"].value("ShopDisplayTime", 15.0f);
@@ -662,7 +662,7 @@ namespace ArkShop::Store
 			return;
 		}
 
-		auto items_list = config["ShopItems"];
+		const auto& items_list = config["ShopItems"];
 
 		const int items_per_page = GetItemsPerPage();
 		const float display_time = config["General"].value("ShopDisplayTime", 15.0f);

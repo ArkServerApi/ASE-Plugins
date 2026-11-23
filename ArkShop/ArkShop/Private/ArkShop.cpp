@@ -70,9 +70,30 @@ void ArkShop::PostToDiscord(const std::wstring log)
 	if (!ArkShop::discord_enabled || ArkShop::discord_webhook_url.IsEmpty())
 		return;
 
-	FString msg = L"{{\"content\":\"```stylus\\n{}```\",\"username\":\"{}\",\"avatar_url\":null}}";
-	FString output = FString::Format(*msg, log, ArkShop::discord_sender_name);
-	static_cast<AShooterGameState*>(ArkApi::GetApiUtils().GetWorld()->GameStateField())->HTTPPostRequest(ArkShop::discord_webhook_url, output);
+	// Built with the JSON library: a quote, backslash or newline in a player name, item ID or sender name
+	// used to make the payload invalid, and the post was lost
+	std::string payload;
+	try
+	{
+		nlohmann::json body;
+		body["content"] = "```stylus\n" + ArkApi::Tools::Utf8Encode(log) + "```";
+		body["username"] = ArkShop::discord_sender_name;
+		body["avatar_url"] = nullptr;
+		payload = body.dump();
+	}
+	catch (const std::exception& exception)
+	{
+		Log::GetLog()->error("({} {}) Couldn't build the Discord message: {}", __FILE__, __FUNCTION__, exception.what());
+		return;
+	}
+
+	UWorld* world = ArkApi::GetApiUtils().GetWorld();
+	auto* game_state = world != nullptr ? static_cast<AShooterGameState*>(world->GameStateField()) : nullptr;
+	if (game_state == nullptr)
+		return;
+
+	FString output(ArkApi::Tools::Utf8Decode(payload).c_str());
+	game_state->HTTPPostRequest(ArkShop::discord_webhook_url, output);
 }
 
 float ArkShop::getStatValue(float StatModifier, float InitialValueConstant, float RandomizerRangeMultiplier, float StateModifierScale, bool bDisplayAsPercent)
@@ -621,7 +642,7 @@ bool ArkShop::ShouldPreventStoreUse(AShooterPlayerController* player_controller)
 		}
 
 		//Noglin Buff Cache Controlled Dino
-		if (config["General"].value("PreventUseNoglin", true) && !NoglinBuffClass2)
+		if (config["General"].value("PreventUseNoglin", true) && !NoglinBuffClass3)
 		{
 			try
 			{
@@ -634,7 +655,11 @@ bool ArkShop::ShouldPreventStoreUse(AShooterPlayerController* player_controller)
 			}
 		}
 
-		if (!preventBuying && config["General"].value("PreventUseNoglin", true) && (character->HasBuff(NoglinBuffClass, true) || character->HasBuff(NoglinBuffClass2, true) || character->HasBuff(NoglinBuffClass3, true)))
+		// A class that didn't load stays null: don't ask HasBuff about nullptr
+		if (!preventBuying && config["General"].value("PreventUseNoglin", true) &&
+			((NoglinBuffClass && character->HasBuff(NoglinBuffClass, true)) ||
+				(NoglinBuffClass2 && character->HasBuff(NoglinBuffClass2, true)) ||
+				(NoglinBuffClass3 && character->HasBuff(NoglinBuffClass3, true))))
 			preventBuying = true;
 
 		if (!preventBuying && config["General"].value("PreventUseUnconscious", true) && !character->IsConscious())

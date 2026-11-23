@@ -8,6 +8,9 @@
 #include "ShopLog.h"
 #include "ArkShopUIHelper.h"
 
+#include <algorithm>
+#include <limits>
+
 namespace ArkShop::Kits
 {
 	DECLARE_HOOK(AShooterCharacter_AuthPostSpawnInit, void, AShooterCharacter*);
@@ -69,7 +72,7 @@ namespace ArkShop::Kits
 	 */
 	bool IsKitExists(const FString& kit_name)
 	{
-		auto kits_list = config["Kits"];
+		const auto& kits_list = config["Kits"];
 
 		std::string kit_name_str = kit_name.ToString();
 
@@ -104,7 +107,7 @@ namespace ArkShop::Kits
 		auto kit_json_iter = player_kit_json.find(kit_name_str);
 		if (kit_json_iter == player_kit_json.end()) // If kit doesn't exists in player's config
 		{
-			auto kits_list = config["Kits"];
+			const auto& kits_list = config["Kits"];
 
 			auto kit_entry_iter = kits_list.find(kit_name_str);
 			if (kit_entry_iter == kits_list.end())
@@ -116,7 +119,8 @@ namespace ArkShop::Kits
 
 			const int default_amount = kit_entry.value("DefaultAmount", 0);
 
-			new_amount = default_amount + amount;
+			new_amount = static_cast<int>(std::clamp(static_cast<long long>(default_amount) + amount,
+				static_cast<long long>((std::numeric_limits<int>::min)()), static_cast<long long>((std::numeric_limits<int>::max)())));
 		}
 		else
 		{
@@ -124,7 +128,9 @@ namespace ArkShop::Kits
 
 			const int current_amount = kit_json_entry.value("Amount", 0);
 
-			new_amount = current_amount + amount;
+			// 64-bit, capped: an admin ChangeKitAmount could wrap the count around
+			new_amount = static_cast<int>(std::clamp(static_cast<long long>(current_amount) + amount,
+				static_cast<long long>((std::numeric_limits<int>::min)()), static_cast<long long>((std::numeric_limits<int>::max)())));
 		}
 
 		player_kit_json[kit_name_str]["Amount"] = new_amount >= 0 ? new_amount : 0;
@@ -150,7 +156,7 @@ namespace ArkShop::Kits
 			return false;
 		}
 
-		auto kits_list = config["Kits"];
+		const auto& kits_list = config["Kits"];
 
 		std::string kit_name_str = kit_name.ToString();
 
@@ -225,7 +231,7 @@ namespace ArkShop::Kits
 
 		// Return default amount if player didn't use this kit yet
 
-		auto kits_list = config["Kits"];
+		const auto& kits_list = config["Kits"];
 
 		const auto kit_entry_iter = kits_list.find(kit_name_str);
 		if (kit_entry_iter != kits_list.end())
@@ -335,7 +341,7 @@ namespace ArkShop::Kits
 
 			std::string kit_name_str = kit_name.ToString();
 
-			auto kits_list = config["Kits"];
+			const auto& kits_list = config["Kits"];
 
 			auto kit_entry_iter = kits_list.find(kit_name_str);
 			if (kit_entry_iter == kits_list.end())
@@ -394,7 +400,7 @@ namespace ArkShop::Kits
 
 		FString kits_str = "";
 
-		auto kits_map = config["Kits"];
+		const auto& kits_map = config["Kits"];
 		for (auto iter = kits_map.begin(); iter != kits_map.end(); ++iter)
 		{
 			const std::string kit_name_str = iter.key();
@@ -439,7 +445,7 @@ namespace ArkShop::Kits
 		}
 
 		bool changed = false;
-		auto kits_map = config["Kits"];
+		const auto& kits_map = config["Kits"];
 		for (auto iter = kits_map.begin(); iter != kits_map.end(); ++iter)
 		{
 			const std::string kit_name_str = iter.key();
@@ -448,7 +454,7 @@ namespace ArkShop::Kits
 			auto kit_json_iter = player_kit_json.find(kit_name_str);
 			if (kit_json_iter == player_kit_json.end()) // If kit doesn't exists in player's config
 			{
-				auto kits_list = config["Kits"];
+				const auto& kits_list = config["Kits"];
 
 				auto kit_entry_iter = kits_list.find(kit_name_str);
 				if (kit_entry_iter == kits_list.end())
@@ -528,6 +534,13 @@ namespace ArkShop::Kits
 		if (ArkApi::IApiUtils::IsPlayerDead(player_controller))
 			return;
 
+		// Same checks as /buy and /kit: store closed, unconscious, carried, handcuffed, under a Noglin
+		if (!IsStoreEnabled(player_controller))
+			return;
+
+		if (ShouldPreventStoreUse(player_controller))
+			return;
+
 		TArray<FString> parsed;
 		message->ParseIntoArray(parsed, L" ", true);
 
@@ -564,7 +577,7 @@ namespace ArkShop::Kits
 					return;
 				}
 
-				auto kits_list = config["Kits"];
+				const auto& kits_list = config["Kits"];
 
 				auto kit_entry_iter = kits_list.find(kit_name_str);
 				if (kit_entry_iter == kits_list.end())

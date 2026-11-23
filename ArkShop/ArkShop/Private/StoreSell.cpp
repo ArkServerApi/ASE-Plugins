@@ -191,6 +191,13 @@ namespace ArkShop::StoreSell
 
 	void ChatSell(AShooterPlayerController* player_controller, FString* message, EChatSendMode::Type /*unused*/)
 	{
+		// Same checks as /buy and /kit: store closed, unconscious, carried, handcuffed, under a Noglin
+		if (!IsStoreEnabled(player_controller))
+			return;
+
+		if (ShouldPreventStoreUse(player_controller))
+			return;
+
 		TArray<FString> parsed;
 		message->ParseIntoArray(parsed, L" ", true);
 
@@ -278,7 +285,7 @@ namespace ArkShop::StoreSell
 
 			const int price = item.value("Price", 0);
 			const std::string type = item.value("Type", "");
-			const std::string description = item.value("Description", "No description");
+			const std::wstring description = ArkApi::Tools::Utf8Decode(item.value("Description", "No description"));
 
 			store_str += FString::Format(*GetText("StoreListItem"), i + 1, description,
 				ArkApi::Tools::Utf8Decode(iter.key()),
