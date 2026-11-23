@@ -94,16 +94,20 @@ void ArkShop::ApplyItemStats(TArray<UPrimalItem*> items, int armor, int durabili
 {
 	if (armor > 0 || durability > 0 || damage > 0)
 	{
+		// The game's FItemStatInfo may be larger than the header's 0x24; GetItemStatInfo writes the whole struct
+		static const int stat_info_size = (std::max)(static_cast<int>(GetStructSize<FItemStatInfo>()), 0x24);
+
 		for (UPrimalItem* item : items)
 		{
-			bool updated = false;
+			if (item == nullptr)
+				continue;
 
-			static int statInfoStructSize = GetStructSize<FItemStatInfo>();
+			bool updated = false;
 
 			if (armor > 0)
 			{
-				FItemStatInfo* itemstat = static_cast<FItemStatInfo*>(FMemory::Malloc(0x0024));
-				RtlSecureZeroMemory(itemstat, 0x0024);
+				FItemStatInfo* itemstat = static_cast<FItemStatInfo*>(FMemory::Malloc(stat_info_size));
+				RtlSecureZeroMemory(itemstat, stat_info_size);
 				item->GetItemStatInfo(itemstat, EPrimalItemStat::Armor);
 
 				if (itemstat->bUsed()())
@@ -125,8 +129,8 @@ void ArkShop::ApplyItemStats(TArray<UPrimalItem*> items, int armor, int durabili
 
 			if (durability > 0)
 			{
-				FItemStatInfo* itemstat = static_cast<FItemStatInfo*>(FMemory::Malloc(0x0024));
-				RtlSecureZeroMemory(itemstat, 0x0024);
+				FItemStatInfo* itemstat = static_cast<FItemStatInfo*>(FMemory::Malloc(stat_info_size));
+				RtlSecureZeroMemory(itemstat, stat_info_size);
 				item->GetItemStatInfo(itemstat, EPrimalItemStat::MaxDurability);
 
 				if (itemstat->bUsed()())
@@ -149,8 +153,8 @@ void ArkShop::ApplyItemStats(TArray<UPrimalItem*> items, int armor, int durabili
 
 			if (damage > 0)
 			{
-				FItemStatInfo* itemstat = static_cast<FItemStatInfo*>(FMemory::Malloc(0x0024));
-				RtlSecureZeroMemory(itemstat, 0x0024);
+				FItemStatInfo* itemstat = static_cast<FItemStatInfo*>(FMemory::Malloc(stat_info_size));
+				RtlSecureZeroMemory(itemstat, stat_info_size);
 				item->GetItemStatInfo(itemstat, EPrimalItemStat::WeaponDamagePercent);
 
 				if (itemstat->bUsed()())
@@ -469,9 +473,17 @@ void HandleGacha(APrimalDinoCharacter* dino, nlohmann::json resourceOverrides)
 	TArray<Gacha_ResourceStruct> X;
 	for (auto Iter = resourceOverrides.begin(); Iter != resourceOverrides.end(); ++Iter)
 	{
+		// Runs after the points were taken: skip a bad entry instead of throwing or writing a null class
 		FString tempResource(Iter.key());
 		UClass* tempClass = UVictoryCore::BPLoadClass(&tempResource);
-		X.Emplace(Gacha_ResourceStruct{ tempClass, Iter.value() });
+		if (tempClass == nullptr || !Iter.value().is_number())
+		{
+			Log::GetLog()->error("({} {}) Skipping GachaResources entry {}: blueprint can't be loaded or amount isn't a number",
+				__FILE__, __FUNCTION__, Iter.key());
+			continue;
+		}
+
+		X.Emplace(Gacha_ResourceStruct{ tempClass, Iter.value().get<float>() });
 	}
 
 	UProperty* resourceProduction = dino->FindProperty(FName("ResourceProduction", EFindName::FNAME_Find));
@@ -479,7 +491,7 @@ void HandleGacha(APrimalDinoCharacter* dino, nlohmann::json resourceOverrides)
 	{
 		if (dino->StaticClass()->HasProperty(resourceProduction))
 		{
-			auto* currentList = ((TArray<Gacha_ResourceStruct>*)(dino + resourceProduction->Offset_InternalField()));
+			auto* currentList = reinterpret_cast<TArray<Gacha_ResourceStruct>*>(reinterpret_cast<char*>(dino) + resourceProduction->Offset_InternalField());
 			if (currentList)
 			{
 				int counter = 0;
