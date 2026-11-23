@@ -4,6 +4,9 @@
 
 #include <Tools.h>
 
+#include <filesystem>
+#include <system_error>
+
 #include "IDatabase.h"
 #include "../ArkShop.h"
 
@@ -11,9 +14,10 @@ class SqlLite : public IDatabase
 {
 public:
 	explicit SqlLite(const std::string& path)
-		: db_(path.empty()
+		: db_path_(path.empty()
 			? ArkApi::Tools::GetCurrentDir() + "/ArkApi/Plugins/ArkShop/ArkShop.db"
-			: path)
+			: path),
+		db_(db_path_)
 	{
 		try
 		{
@@ -26,6 +30,8 @@ public:
 				"Points integer default 0,"
 				"TotalSpent integer default 0"
 				");";
+
+			RemoveDuplicatePlayers();
 		}
 		catch (const std::exception& exception)
 		{
@@ -37,7 +43,9 @@ public:
 	{
 		try
 		{
-			db_ << "INSERT INTO Players (SteamId) VALUES (?);"
+			// OR IGNORE with the unique index: the spawn hook calls this on every spawn, and without the index
+			// each spawn added another row for the same player
+			db_ << "INSERT OR IGNORE INTO Players (SteamId) VALUES (?);"
 				<< steam_id;
 			return true;
 		}
@@ -67,18 +75,30 @@ public:
 
 	std::string GetPlayerKits(uint64 steam_id) override
 	{
-		std::string kits_config = "{}";
+		std::string kits_config;
+		return TryGetPlayerKits(steam_id, kits_config) ? kits_config : "{}";
+	}
+
+	bool TryGetPlayerKits(uint64 steam_id, std::string& kits_config) override
+	{
+		bool found = false;
 
 		try
 		{
-			db_ << "SELECT Kits FROM Players WHERE SteamId = ?;" << steam_id >> kits_config;
+			db_ << "SELECT Kits FROM Players WHERE SteamId = ?;" << steam_id
+				>> [&](std::unique_ptr<std::string> kits)
+				{
+					found = true;
+					kits_config = kits && !kits->empty() ? *kits : "{}";
+				};
 		}
 		catch (const sqlite::sqlite_exception& exception)
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			return false;
 		}
 
-		return kits_config;
+		return found;
 	}
 
 	bool UpdatePlayerKits(uint64 steam_id, const std::string& kits_data) override
@@ -167,7 +187,7 @@ public:
 		{
 			// Only if the balance covers it, in one statement, so the balance can't go negative
 			db_ << "UPDATE Players SET Points = Points - ? WHERE SteamId = ? AND Points >= ?;" << amount << steam_id << amount;
-			if (sqlite3_changes(db_.connection().get()) != 1)
+			if (sqlite3_changes(db_.connection().get()) < 1)
 				return false;
 		}
 		catch (const sqlite::sqlite_exception& exception)
@@ -231,5 +251,35 @@ public:
 	}
 
 private:
+	/**
+	 * \brief Older versions had no unique index on SteamId, so every spawn added a row for the player. Keeps the
+	 * first row of each player (the one reads returned), after copying the database file, then adds the index.
+	 */
+	void RemoveDuplicatePlayers()
+	{
+		int duplicates = 0;
+		db_ << "SELECT COUNT(*) - COUNT(DISTINCT SteamId) FROM Players;" >> duplicates;
+
+		if (duplicates > 0)
+		{
+			const std::string backup_path = db_path_ + ".before-dedupe";
+			std::error_code error;
+			std::filesystem::copy_file(db_path_, backup_path, std::filesystem::copy_options::overwrite_existing, error);
+			if (error)
+			{
+				Log::GetLog()->critical("({} {}) {} duplicate player rows found, but the database couldn't be copied to {} ({}); "
+					"leaving them", __FILE__, __FUNCTION__, duplicates, backup_path, error.message());
+				return;
+			}
+
+			db_ << "DELETE FROM Players WHERE Id NOT IN (SELECT MIN(Id) FROM Players GROUP BY SteamId);";
+			Log::GetLog()->warn("Removed {} duplicate player rows; the database before this is in {}", duplicates, backup_path);
+		}
+
+		db_ << "CREATE UNIQUE INDEX IF NOT EXISTS Players_SteamId ON Players (SteamId);";
+	}
+
+	std::string db_path_;
+
 	sqlite::database db_;
 };

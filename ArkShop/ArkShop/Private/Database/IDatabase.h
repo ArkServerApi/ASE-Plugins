@@ -13,6 +13,8 @@ public:
 	// Kits
 
 	virtual std::string GetPlayerKits(uint64 steam_id) = 0;
+	// False if the kit data couldn't be read (database error, no row); "{}" for a player with none yet
+	virtual bool TryGetPlayerKits(uint64 steam_id, std::string& kits_config) = 0;
 	virtual bool UpdatePlayerKits(uint64 steam_id, const std::string& kits_data) = 0;
 	virtual bool DeleteAllKits() = 0;
 

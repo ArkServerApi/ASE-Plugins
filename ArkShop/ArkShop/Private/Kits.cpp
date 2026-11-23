@@ -15,25 +15,45 @@ namespace ArkShop::Kits
 	/**
 	 * \brief Returns kits info of specific player
 	 */
-	nlohmann::basic_json<> GetPlayerKitsConfig(uint64 steam_id)
+	nlohmann::basic_json<> GetPlayerKitsConfig(uint64 steam_id, bool& ok)
 	{
-		const std::string kits_config = database->GetPlayerKits(steam_id);
+		ok = false;
 
-		nlohmann::json conf = nlohmann::json::object();
+		std::string kits_config;
+		if (!database->TryGetPlayerKits(steam_id, kits_config))
+		{
+			Log::GetLog()->error("({} {}) Couldn't read the kit data of {}", __FILE__, __FUNCTION__, steam_id);
+			return nlohmann::json::object();
+		}
 
 		try
 		{
-			if (kits_config.length() >= 2 && (kits_config.substr(0, 1) == "{" || kits_config.substr(kits_config.length() - 1, 1) == "}"))
-				conf = nlohmann::json::parse(kits_config);
-			else
-				conf = nlohmann::json::parse("{}");
+			nlohmann::json conf = nlohmann::json::parse(kits_config);
+			if (conf.is_object())
+			{
+				ok = true;
+				return conf;
+			}
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Couldn't parse config: {}", __FILE__, __FUNCTION__, exception.what());
+			Log::GetLog()->error("({} {}) Couldn't parse the kit data of {}: {}", __FILE__, __FUNCTION__, steam_id, exception.what());
+			return nlohmann::json::object();
 		}
 
-		return conf;
+		Log::GetLog()->error("({} {}) The kit data of {} isn't a JSON object", __FILE__, __FUNCTION__, steam_id);
+		return nlohmann::json::object();
+	}
+
+	/**
+	 * \brief Returns kits info of specific player; empty if it couldn't be read. Only for reading: anything
+	 * that saves must use the overload with ok and stop when it is false, or the kits saved back would all
+	 * be DefaultAmount again.
+	 */
+	nlohmann::basic_json<> GetPlayerKitsConfig(uint64 steam_id)
+	{
+		bool ok;
+		return GetPlayerKitsConfig(steam_id, ok);
 	}
 
 	/**
@@ -73,8 +93,13 @@ namespace ArkShop::Kits
 
 		int new_amount;
 
-		// Kits json config
-		auto player_kit_json = GetPlayerKitsConfig(steam_id);
+		// Kits json config. If it can't be read, change nothing: saving would reset every kit to DefaultAmount
+		bool kits_read;
+		auto player_kit_json = GetPlayerKitsConfig(steam_id, kits_read);
+		if (!kits_read)
+		{
+			return false;
+		}
 
 		auto kit_json_iter = player_kit_json.find(kit_name_str);
 		if (kit_json_iter == player_kit_json.end()) // If kit doesn't exists in player's config
@@ -405,9 +430,15 @@ namespace ArkShop::Kits
 
 	void InitKitData(uint64 steam_id)
 	{
-		//Kits json config
-		auto player_kit_json = GetPlayerKitsConfig(steam_id);
+		//Kits json config. If it can't be read, save nothing: that would reset every kit to DefaultAmount
+		bool kits_read;
+		auto player_kit_json = GetPlayerKitsConfig(steam_id, kits_read);
+		if (!kits_read)
+		{
+			return;
+		}
 
+		bool changed = false;
 		auto kits_map = config["Kits"];
 		for (auto iter = kits_map.begin(); iter != kits_map.end(); ++iter)
 		{
@@ -440,10 +471,16 @@ namespace ArkShop::Kits
 				new_amount = current_amount;
 			}
 
-			player_kit_json[kit_name_str]["Amount"] = new_amount >= 0 ? new_amount : 0;
+			const int saved_amount = new_amount >= 0 ? new_amount : 0;
+			if (kit_json_iter == player_kit_json.end() || kit_json_iter->value("Amount", -1) != saved_amount)
+			{
+				player_kit_json[kit_name_str]["Amount"] = saved_amount;
+				changed = true;
+			}
 		}
 
-		bool returnValue = SaveConfig(player_kit_json.dump(), steam_id);
+		// This runs on every /shop with ArkShopUI: only write when a kit was actually added
+		bool returnValue = !changed || SaveConfig(player_kit_json.dump(), steam_id);
 
 		if (returnValue && ArkApi::Tools::IsPluginLoaded("ArkShopUI"))
 		{

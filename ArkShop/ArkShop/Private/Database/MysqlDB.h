@@ -2,6 +2,8 @@
 
 #include <mysql++11.h>
 
+#include <chrono>
+
 #include "IDatabase.h"
 
 #pragma comment(lib, "mysqlclient.lib")
@@ -14,36 +16,24 @@ public:
 	{
 		try
 		{
-			daotk::mysql::connect_options options;
-			options.server = move(server);
-			options.username = move(username);
-			options.password = move(password);
-			options.dbname = move(db_name);
-			options.autoreconnect = true;
-			options.timeout = 30;
-			options.port = port;
+			options_.server = move(server);
+			options_.username = move(username);
+			options_.password = move(password);
+			options_.dbname = move(db_name);
+			options_.autoreconnect = true;
+			options_.timeout = 30;
+			options_.port = port;
 
-			bool result = db_.open(options);
-			if (!result)
+			if (db_.open(options_))
 			{
-				Log::GetLog()->critical("Failed to open database connection check your settings!");
+				SetupTables();
 			}
-
-			result = db_.query(fmt::format("CREATE TABLE IF NOT EXISTS {} ("
-				"Id INT NOT NULL AUTO_INCREMENT,"
-				"SteamId BIGINT(20) UNSIGNED NOT NULL DEFAULT 0,"
-				"Kits LONGTEXT NOT NULL,"
-				"Points INT DEFAULT 0,"
-				"TotalSpent INT DEFAULT 0,"
-				"PRIMARY KEY(Id),"
-				"UNIQUE INDEX SteamId_UNIQUE (SteamId ASC));", table_players_));
-
-			if (!result)
+			else
 			{
-				Log::GetLog()->critical("({} {}) Failed to create table!", __FILE__, __FUNCTION__);
+				Log::GetLog()->critical("Failed to open database connection check your settings! The shop retries every {} seconds.",
+					reconnect_interval_seconds);
+				next_reconnect_ = std::chrono::steady_clock::now() + std::chrono::seconds(reconnect_interval_seconds);
 			}
-
-			upgradeDatabase();
 		}
 		catch (const std::exception& exception)
 		{
@@ -55,7 +45,9 @@ public:
 	{
 		try
 		{
-			return db_.query(fmt::format("INSERT INTO {} (SteamId, Kits) VALUES ({}, '{}')", table_players_, steam_id, "{}"));
+			// IGNORE: the spawn hook calls this for players who already exist, which would log a duplicate key
+			// error on every spawn now that failed queries are logged
+			return Query(fmt::format("INSERT IGNORE INTO {} (SteamId, Kits) VALUES ({}, '{}')", table_players_, steam_id, "{}"));
 		}
 		catch (const std::exception& exception)
 		{
@@ -71,7 +63,7 @@ public:
 			// The bool get_value leaves the value alone and returns false when there is no row; the
 			// get_value<int>() form returned an uninitialised int then (also when the query failed)
 			int count = 0;
-			auto result = db_.query(fmt::format("SELECT count(1) FROM {} WHERE SteamId = {};", table_players_, steam_id));
+			auto result = Query(fmt::format("SELECT count(1) FROM {} WHERE SteamId = {};", table_players_, steam_id));
 			return result && result.get_value(count) && count > 0;
 		}
 		catch (const std::exception& exception)
@@ -83,25 +75,40 @@ public:
 
 	std::string GetPlayerKits(uint64 steam_id) override
 	{
-		std::string kits_config = "{}";
+		std::string kits_config;
+		return TryGetPlayerKits(steam_id, kits_config) ? kits_config : "{}";
+	}
 
+	bool TryGetPlayerKits(uint64 steam_id, std::string& kits_config) override
+	{
 		try
 		{
-			kits_config = db_.query(fmt::format("SELECT Kits FROM {} WHERE SteamId = {};", table_players_, steam_id)).get_value<std::string>();
+			auto result = Query(fmt::format("SELECT Kits FROM {} WHERE SteamId = {};", table_players_, steam_id));
+			if (!result || result.is_empty())
+				return false;
+
+			// NULL or empty is a player with no kit data yet
+			if (!result.get_value(kits_config) || kits_config.empty())
+				kits_config = "{}";
+
+			return true;
 		}
 		catch (const std::exception& exception)
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			return false;
 		}
-
-		return kits_config;
 	}
 
 	bool UpdatePlayerKits(uint64 steam_id, const std::string& kits_data) override
 	{
 		try
 		{
-			return db_.query(fmt::format("UPDATE {} SET Kits = '{}' WHERE SteamId = {};", table_players_, kits_data.c_str(), steam_id));
+			// Escaped: a kit name with an apostrophe (Bob's) used to break the statement, so the kit was never saved
+			if (!EnsureOpen())
+				return false;
+
+			return Query(fmt::format("UPDATE {} SET Kits = '{}' WHERE SteamId = {};", table_players_, Escape(kits_data), steam_id));
 		}
 		catch (const std::exception& exception)
 		{
@@ -114,7 +121,7 @@ public:
 	{
 		try
 		{
-			return db_.query(fmt::format("UPDATE {} SET Kits = '{{}}';", table_players_));
+			return Query(fmt::format("UPDATE {} SET Kits = '{{}}';", table_players_));
 		}
 		catch (const std::exception& exception)
 		{
@@ -129,7 +136,7 @@ public:
 
 		try
 		{
-			auto result = db_.query(fmt::format("SELECT Points FROM {} WHERE SteamId = {};", table_players_, steam_id));
+			auto result = Query(fmt::format("SELECT Points FROM {} WHERE SteamId = {};", table_players_, steam_id));
 			if (!result || !result.get_value(points))
 				points = 0;
 		}
@@ -145,7 +152,7 @@ public:
 	{
 		try
 		{
-			return db_.query(fmt::format("UPDATE {} SET Points = {} WHERE SteamId = {};", table_players_, amount, steam_id));
+			return Query(fmt::format("UPDATE {} SET Points = {} WHERE SteamId = {};", table_players_, amount, steam_id));
 		}
 		catch (const std::exception& exception)
 		{
@@ -161,7 +168,7 @@ public:
 
 		try
 		{
-			return db_.query(fmt::format("UPDATE {} SET Points = Points + {} WHERE SteamId = {};", table_players_, amount, steam_id));
+			return Query(fmt::format("UPDATE {} SET Points = Points + {} WHERE SteamId = {};", table_players_, amount, steam_id));
 		}
 		catch (const std::exception& exception)
 		{
@@ -179,7 +186,7 @@ public:
 		{
 			// Only if the balance covers it, in one statement: a purchase or trade on another server using the
 			// same database can't spend the same points in between, and the balance can't go negative
-			const auto result = db_.query(fmt::format("UPDATE {} SET Points = Points - {} WHERE SteamId = {} AND Points >= {};",
+			const auto result = Query(fmt::format("UPDATE {} SET Points = Points - {} WHERE SteamId = {} AND Points >= {};",
 				table_players_, amount, steam_id, amount));
 			if (!result || mysql_affected_rows(db_) != 1)
 				return false;
@@ -203,7 +210,7 @@ public:
 
 		try
 		{
-			return db_.query(fmt::format("UPDATE {} SET TotalSpent = GREATEST(TotalSpent + {}, 0) WHERE SteamId = {};", table_players_, amount, steam_id));
+			return Query(fmt::format("UPDATE {} SET TotalSpent = GREATEST(TotalSpent + {}, 0) WHERE SteamId = {};", table_players_, amount, steam_id));
 		}
 		catch (const std::exception& exception)
 		{
@@ -218,7 +225,7 @@ public:
 
 		try
 		{
-			auto result = db_.query(fmt::format("SELECT TotalSpent FROM {} WHERE SteamId = {};", table_players_, steam_id));
+			auto result = Query(fmt::format("SELECT TotalSpent FROM {} WHERE SteamId = {};", table_players_, steam_id));
 			if (!result || !result.get_value(points))
 				points = 0;
 		}
@@ -234,7 +241,7 @@ public:
 	{
 		try
 		{
-			return db_.query(fmt::format("UPDATE {} SET Points = 0;", table_players_));
+			return Query(fmt::format("UPDATE {} SET Points = 0;", table_players_));
 		}
 		catch (const std::exception& exception)
 		{
@@ -247,11 +254,102 @@ private:
 	daotk::mysql::connection db_;
 	std::string table_players_;
 
+	/**
+	 * \brief Runs a query, reconnecting first if the connection was never opened or was dropped. The bundled
+	 * wrapper returns empty results on any error without saying why; this logs the reason.
+	 */
+	/**
+	 * \brief True if there is a connection, opening one first if it was never opened (database down at boot).
+	 * A dropped connection is reopened by the client library itself (autoreconnect).
+	 */
+	bool EnsureOpen()
+	{
+		// Not is_open(): that pings the server, a round trip on every query
+		if (static_cast<MYSQL*>(db_) != nullptr)
+			return true;
+
+		{
+			const auto now = std::chrono::steady_clock::now();
+			if (now < next_reconnect_)
+				return false;
+
+			// Each try blocks the game thread up to the connect timeout, so try at most every interval and
+			// with a short timeout
+			next_reconnect_ = now + std::chrono::seconds(reconnect_interval_seconds);
+			auto options = options_;
+			options.timeout = 5;
+			if (!db_.open(options))
+			{
+				Log::GetLog()->error("({} {}) Database still unreachable; retrying in {} seconds", __FILE__, __FUNCTION__,
+					reconnect_interval_seconds);
+				return false;
+			}
+
+			Log::GetLog()->info("Database connection opened");
+		}
+
+		SetupTables();
+		return true;
+	}
+
+	/**
+	 * \brief Runs a query, opening the connection first if needed. The bundled wrapper returns empty results on
+	 * any error without saying why, and crashes on a connection that never opened; this logs the reason and
+	 * returns empty results instead.
+	 */
+	daotk::mysql::results Query(const std::string& sql)
+	{
+		if (!EnsureOpen())
+			return {};
+
+		auto result = db_.query(sql);
+		if (!result)
+		{
+			Log::GetLog()->error("({} {}) Query failed ({}): {}", __FILE__, __FUNCTION__, db_.error_code(), db_.error_message());
+		}
+
+		return result;
+	}
+
+	// Call only with an open connection (EnsureOpen)
+	std::string Escape(const std::string& value)
+	{
+		std::string escaped(value.size() * 2 + 1, '\0');
+		const unsigned long length = mysql_real_escape_string(db_, escaped.data(), value.c_str(),
+			static_cast<unsigned long>(value.size()));
+		escaped.resize(length);
+		return escaped;
+	}
+
+	static constexpr int reconnect_interval_seconds = 60;
+
+	daotk::mysql::connect_options options_;
+	std::chrono::steady_clock::time_point next_reconnect_{};
+
+	void SetupTables()
+	{
+		const bool result = db_.query(fmt::format("CREATE TABLE IF NOT EXISTS {} ("
+			"Id INT NOT NULL AUTO_INCREMENT,"
+			"SteamId BIGINT(20) UNSIGNED NOT NULL DEFAULT 0,"
+			"Kits LONGTEXT NOT NULL,"
+			"Points INT DEFAULT 0,"
+			"TotalSpent INT DEFAULT 0,"
+			"PRIMARY KEY(Id),"
+			"UNIQUE INDEX SteamId_UNIQUE (SteamId ASC));", table_players_));
+
+		if (!result)
+		{
+			Log::GetLog()->critical("({} {}) Failed to create table! ({}) {}", __FILE__, __FUNCTION__, db_.error_code(), db_.error_message());
+		}
+
+		upgradeDatabase();
+	}
+
 	void upgradeDatabase()
 	{
 		try
 		{
-			db_.query(fmt::format("ALTER TABLE `{}` CHANGE COLUMN `Kits` `Kits` LONGTEXT NOT NULL AFTER `SteamId`;", table_players_));
+			Query(fmt::format("ALTER TABLE `{}` CHANGE COLUMN `Kits` `Kits` LONGTEXT NOT NULL AFTER `SteamId`;", table_players_));
 		}
 		catch (const std::exception& error)
 		{
@@ -260,7 +358,7 @@ private:
 
 		try
 		{
-			db_.query(fmt::format("ALTER TABLE `{}` CHANGE COLUMN `SteamId` `SteamId` BIGINT(20) UNSIGNED NOT NULL DEFAULT '0' AFTER `Id`;", table_players_));
+			Query(fmt::format("ALTER TABLE `{}` CHANGE COLUMN `SteamId` `SteamId` BIGINT(20) UNSIGNED NOT NULL DEFAULT '0' AFTER `Id`;", table_players_));
 		}
 		catch (const std::exception& error)
 		{
