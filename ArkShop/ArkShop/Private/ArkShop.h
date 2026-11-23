@@ -4,6 +4,8 @@
 
 #include "json.hpp"
 
+#include <functional>
+
 namespace ArkShop
 {
 	inline nlohmann::json config;
@@ -23,6 +25,35 @@ namespace ArkShop
 	FString GetText(const std::string& str);
 	FString GetText(const std::string& str, const std::string& fallback);
 	FString ConfigErrorText();
+
+	/**
+	 * \brief General.ItemsPerPage, never below 1 (0 used to divide by zero in /shop and end the server)
+	 */
+	int GetItemsPerPage();
+
+	/**
+	 * \brief Wraps a chat, console or RCON callback so an exception (a config value of the wrong type, a bad
+	 * command placeholder) is logged instead of ending the server. The API calls callbacks without a try/catch.
+	 */
+	template <typename... Args>
+	std::function<void(Args...)> Guard(void (*callback)(Args...), const char* name)
+	{
+		return [callback, name](Args... args)
+		{
+			try
+			{
+				callback(args...);
+			}
+			catch (const std::exception& exception)
+			{
+				Log::GetLog()->error("({}) Unexpected error: {}", name, exception.what());
+			}
+			catch (...)
+			{
+				Log::GetLog()->error("({}) Unexpected error", name);
+			}
+		};
+	}
 
 	/**
 	 * \brief Multiplies a price or quantity by an amount in 64-bit. False if the result is negative or

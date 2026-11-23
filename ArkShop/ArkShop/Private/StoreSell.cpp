@@ -164,7 +164,7 @@ namespace ArkShop::StoreSell
 
 			auto item_entry = item_entry_iter.value();
 
-			const std::string type = item_entry["Type"];
+			const std::string type = item_entry.value("Type", "");
 
 			if (type == "item")
 			{
@@ -249,17 +249,19 @@ namespace ArkShop::StoreSell
 
 		auto items_list = config.value("SellItems", nlohmann::json::object());
 
-		const int items_per_page = config["General"].value("ItemsPerPage", 20);
+		const int items_per_page = GetItemsPerPage();
 		const float display_time = config["General"].value("ShopDisplayTime", 15.0f);
 		const float text_size = config["General"].value("ShopTextSize", 1.3f);
 
-		const unsigned start_index = page * items_per_page;
-		if (start_index >= items_list.size())
+		// 64-bit: a large page number used to wrap around
+		const long long start_index_64 = static_cast<long long>(page) * items_per_page;
+		if (start_index_64 >= static_cast<long long>(items_list.size()))
 		{
 			return;
 		}
 
 		auto start = items_list.begin();
+		const size_t start_index = static_cast<size_t>(start_index_64);
 		advance(start, start_index);
 
 		FString store_str = "";
@@ -274,8 +276,8 @@ namespace ArkShop::StoreSell
 
 			auto item = iter.value();
 
-			const int price = item["Price"];
-			const std::string type = item["Type"];
+			const int price = item.value("Price", 0);
+			const std::string type = item.value("Type", "");
 			const std::string description = item.value("Description", "No description");
 
 			store_str += FString::Format(*GetText("StoreListItem"), i + 1, description,
@@ -317,10 +319,10 @@ namespace ArkShop::StoreSell
 
 	void Init()
 	{
-		ArkApi::GetCommands().AddChatCommand(GetText("SellCmd"), &ChatSell);
-		ArkApi::GetCommands().AddChatCommand(GetText("ShopSellCmd"), &ShowItems);
+		ArkApi::GetCommands().AddChatCommand(GetText("SellCmd"), ArkShop::Guard(&ChatSell, "ChatSell"));
+		ArkApi::GetCommands().AddChatCommand(GetText("ShopSellCmd"), ArkShop::Guard(&ShowItems, "ShowItems"));
 
-		ArkApi::GetCommands().AddConsoleCommand(L"ListInvItems", &ListInvItemsCmd);
+		ArkApi::GetCommands().AddConsoleCommand(L"ListInvItems", ArkShop::Guard(&ListInvItemsCmd, "ListInvItemsCmd"));
 	}
 
 	void Unload()

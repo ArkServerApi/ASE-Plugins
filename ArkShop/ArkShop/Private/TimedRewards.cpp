@@ -71,7 +71,16 @@ namespace ArkShop
 				{
 					reward_data.next_reward_time = now + std::chrono::minutes(reward_data.interval);
 
-					reward_data.reward_callback();
+					// One bad reward (a broken TimedPointsReward section after a reload, a database error) must not
+					// end the server or stop the other players' rewards
+					try
+					{
+						reward_data.reward_callback();
+					}
+					catch (const std::exception& exception)
+					{
+						Log::GetLog()->error("({} {}) Timed reward for {} failed: {}", __FILE__, __FUNCTION__, data->steam_id, exception.what());
+					}
 				}
 			}
 		}

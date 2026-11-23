@@ -611,19 +611,19 @@ namespace ArkShop::Points
 	{
 		auto& commands = ArkApi::GetCommands();
 
-		commands.AddChatCommand(GetText("PointsCmd"), &PrintPoints);
-		commands.AddChatCommand(GetText("TradeCmd"), &Trade);
+		commands.AddChatCommand(GetText("PointsCmd"), ArkShop::Guard(&PrintPoints, "PrintPoints"));
+		commands.AddChatCommand(GetText("TradeCmd"), ArkShop::Guard(&Trade, "Trade"));
 
-		commands.AddConsoleCommand("AddPoints", &AddPointsCmd);
-		commands.AddConsoleCommand("SetPoints", &SetPointsCmd);
-		commands.AddConsoleCommand("ChangePoints", &ChangePointsAmountCmd);
-		commands.AddConsoleCommand("GetPlayerPoints", &GetPlayerPointsCmd);
-		commands.AddConsoleCommand("ResetPoints", &ResetPointsCmd);
+		commands.AddConsoleCommand("AddPoints", ArkShop::Guard(&AddPointsCmd, "AddPointsCmd"));
+		commands.AddConsoleCommand("SetPoints", ArkShop::Guard(&SetPointsCmd, "SetPointsCmd"));
+		commands.AddConsoleCommand("ChangePoints", ArkShop::Guard(&ChangePointsAmountCmd, "ChangePointsAmountCmd"));
+		commands.AddConsoleCommand("GetPlayerPoints", ArkShop::Guard(&GetPlayerPointsCmd, "GetPlayerPointsCmd"));
+		commands.AddConsoleCommand("ResetPoints", ArkShop::Guard(&ResetPointsCmd, "ResetPointsCmd"));
 
-		commands.AddRconCommand("AddPoints", &AddPointsRcon);
-		commands.AddRconCommand("SetPoints", &SetPointsRcon);
-		commands.AddRconCommand("ChangePoints", &ChangePointsAmountRcon);
-		commands.AddRconCommand("GetPlayerPoints", &GetPlayerPointsRcon);
+		commands.AddRconCommand("AddPoints", ArkShop::Guard(&AddPointsRcon, "AddPointsRcon"));
+		commands.AddRconCommand("SetPoints", ArkShop::Guard(&SetPointsRcon, "SetPointsRcon"));
+		commands.AddRconCommand("ChangePoints", ArkShop::Guard(&ChangePointsAmountRcon, "ChangePointsAmountRcon"));
+		commands.AddRconCommand("GetPlayerPoints", ArkShop::Guard(&GetPlayerPointsRcon, "GetPlayerPointsRcon"));
 	}
 
 	void Unload()

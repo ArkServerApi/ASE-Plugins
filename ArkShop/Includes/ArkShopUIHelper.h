@@ -20,6 +20,10 @@ namespace ArkShopUI
 
 		T addr = (T)GetProcAddress(hmodule, "RequestUI");
 
+		// An ArkShopUI build without this export used to crash the server here
+		if (!addr)
+			return false;
+
 		return addr(player_controller);
 	}
 
@@ -32,6 +36,10 @@ namespace ArkShopUI
 			return false;
 
 		T addr = (T)GetProcAddress(hmodule, "Reload");
+
+		// An ArkShopUI build without this export used to crash the server here
+		if (!addr)
+			return false;
 
 		return addr();
 	}
@@ -46,6 +54,10 @@ namespace ArkShopUI
 
 		T addr = (T)GetProcAddress(hmodule, "UpdatePoints");
 
+		// An ArkShopUI build without this export used to crash the server here
+		if (!addr)
+			return false;
+
 		return addr(steam_id, points);
 	}
 
@@ -58,6 +70,10 @@ namespace ArkShopUI
 			return false;
 
 		T addr = (T)GetProcAddress(hmodule, "PlayerKits");
+
+		// An ArkShopUI build without this export used to crash the server here
+		if (!addr)
+			return false;
 
 		return addr(steam_id, kitdata);
 	}

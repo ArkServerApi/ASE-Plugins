@@ -423,8 +423,15 @@ namespace ArkShop::Store
 			const int min_level = item_entry.value("MinLevel", 1);
 			const int max_level = item_entry.value("MaxLevel", 999);
 
+			// No character while spectating or mid-respawn
 			auto* primal_character = static_cast<APrimalCharacter*>(player_controller->GetPlayerCharacter());
-			UPrimalCharacterStatusComponent* char_component = primal_character->MyCharacterStatusComponentField();
+			UPrimalCharacterStatusComponent* char_component = primal_character != nullptr
+				? primal_character->MyCharacterStatusComponentField()
+				: nullptr;
+			if (char_component == nullptr)
+			{
+				return false;
+			}
 
 			const int level = char_component->BaseCharacterLevelField() + char_component->ExtraCharacterLevelField();
 			if (level < min_level || level > max_level)
@@ -564,17 +571,19 @@ namespace ArkShop::Store
 
 		auto items_list = config["ShopItems"];
 
-		const int items_per_page = config["General"].value("ItemsPerPage", 20);
+		const int items_per_page = GetItemsPerPage();
 		const float display_time = config["General"].value("ShopDisplayTime", 15.0f);
 		const float text_size = config["General"].value("ShopTextSize", 1.3f);
 
-		const unsigned start_index = page * items_per_page;
-		if (start_index >= items_list.size())
+		// 64-bit: a large page number used to wrap around
+		const long long start_index_64 = static_cast<long long>(page) * items_per_page;
+		if (start_index_64 >= static_cast<long long>(items_list.size()))
 		{
 			return;
 		}
 
 		auto start = items_list.begin();
+		const size_t start_index = static_cast<size_t>(start_index_64);
 		advance(start, start_index);
 
 		FString store_str = "";
@@ -589,13 +598,13 @@ namespace ArkShop::Store
 
 			auto item = iter.value();
 
-			const int price = item["Price"];
-			const std::string type = item["Type"];
+			const int price = item.value("Price", 0);
+			const std::string type = item.value("Type", "");
 			const std::wstring description = ArkApi::Tools::Utf8Decode(item.value("Description", "No description"));
 
 			if (type == "dino")
 			{
-				const int level = item["Level"];
+				const int level = item.value("Level", 1);
 
 				store_str += FString::Format(*GetText("StoreListDino"), i + 1, description, level,
 					ArkApi::Tools::Utf8Decode(iter.key()), price);
@@ -655,7 +664,7 @@ namespace ArkShop::Store
 
 		auto items_list = config["ShopItems"];
 
-		const int items_per_page = config["General"].value("ItemsPerPage", 20);
+		const int items_per_page = GetItemsPerPage();
 		const float display_time = config["General"].value("ShopDisplayTime", 15.0f);
 		const float text_size = config["General"].value("ShopTextSize", 1.3f);
 
@@ -673,8 +682,8 @@ namespace ArkShop::Store
 			if (findCaseInsensitive(key, searchTerm))
 				found = true;
 
-			const int price = item["Price"];
-			const std::string type = item["Type"];
+			const int price = item.value("Price", 0);
+			const std::string type = item.value("Type", "");
 			const std::wstring description = ArkApi::Tools::Utf8Decode(item.value("Description", "No description"));
 
 			if (!found && findCaseInsensitive(description, searchTerm))
@@ -689,7 +698,7 @@ namespace ArkShop::Store
 				}
 				if (type == "dino")
 				{
-					const int level = item["Level"];
+					const int level = item.value("Level", 1);
 
 					store_str += FString::Format(*GetText("StoreListDino"), i + 1, description, level,
 						ArkApi::Tools::Utf8Decode(iter.key()), price);
@@ -732,9 +741,9 @@ namespace ArkShop::Store
 	{
 		auto& commands = ArkApi::GetCommands();
 
-		commands.AddChatCommand(GetText("BuyCmd"), &ChatBuy);
-		commands.AddChatCommand(GetText("ShopCmd"), &ShowItems);
-		commands.AddChatCommand(GetText("ShopFindCmd"), &FindItems);
+		commands.AddChatCommand(GetText("BuyCmd"), ArkShop::Guard(&ChatBuy, "ChatBuy"));
+		commands.AddChatCommand(GetText("ShopCmd"), ArkShop::Guard(&ShowItems, "ShowItems"));
+		commands.AddChatCommand(GetText("ShopFindCmd"), ArkShop::Guard(&FindItems, "FindItems"));
 	}
 
 	void Unload()

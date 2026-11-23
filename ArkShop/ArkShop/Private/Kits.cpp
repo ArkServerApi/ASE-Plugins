@@ -140,7 +140,13 @@ namespace ArkShop::Kits
 		const int min_level = kit_entry.value("MinLevel", 1);
 		const int max_level = kit_entry.value("MaxLevel", 999);
 
+		// No character while spectating or mid-respawn
 		auto* primal_character = static_cast<APrimalCharacter*>(player_controller->GetPlayerCharacter());
+		if (primal_character == nullptr)
+		{
+			return false;
+		}
+
 		UPrimalCharacterStatusComponent* char_component = primal_character->MyCharacterStatusComponentField();
 		if (char_component == nullptr)
 		{
@@ -709,6 +715,9 @@ namespace ArkShop::Kits
 	{
 		AShooterCharacter_AuthPostSpawnInit_original(_this);
 
+		// Runs on every spawn: nothing here may throw out of the hook
+		try
+		{
 		AShooterPlayerController* player = ArkApi::GetApiUtils().FindControllerFromCharacter(static_cast<AShooterCharacter*>(_this));
 		if (player != nullptr)
 		{
@@ -742,19 +751,24 @@ namespace ArkShop::Kits
 				}
 			}
 		}
+		}
+		catch (const std::exception& exception)
+		{
+			Log::GetLog()->error("({} {}) Unexpected error {}", __FILE__, __FUNCTION__, exception.what());
+		}
 	}
 
 	void Init()
 	{
 		auto& commands = ArkApi::GetCommands();
 
-		commands.AddChatCommand(GetText("KitCmd"), &Kit);
-		commands.AddChatCommand(GetText("BuyKitCmd"), &BuyKit);
+		commands.AddChatCommand(GetText("KitCmd"), ArkShop::Guard(&Kit, "Kit"));
+		commands.AddChatCommand(GetText("BuyKitCmd"), ArkShop::Guard(&BuyKit, "BuyKit"));
 
-		commands.AddConsoleCommand("ChangeKitAmount", &ChangeKitAmountCmd);
-		commands.AddConsoleCommand("ResetKits", &ResetKitsCmd);
+		commands.AddConsoleCommand("ChangeKitAmount", ArkShop::Guard(&ChangeKitAmountCmd, "ChangeKitAmountCmd"));
+		commands.AddConsoleCommand("ResetKits", ArkShop::Guard(&ResetKitsCmd, "ResetKitsCmd"));
 
-		commands.AddRconCommand("ChangeKitAmount", &ChangeKitAmountRcon);
+		commands.AddRconCommand("ChangeKitAmount", ArkShop::Guard(&ChangeKitAmountRcon, "ChangeKitAmountRcon"));
 
 		ArkApi::GetHooks().SetHook("AShooterCharacter.AuthPostSpawnInit", &Hook_AShooterCharacter_AuthPostSpawnInit,
 			&AShooterCharacter_AuthPostSpawnInit_original);

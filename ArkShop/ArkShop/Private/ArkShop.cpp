@@ -643,9 +643,27 @@ bool ArkShop::ShouldPreventStoreUse(AShooterPlayerController* player_controller)
 	return preventBuying;
 }
 
+void RegisterLogin(AShooterPlayerController* new_player);
+
 bool Hook_AShooterGameMode_HandleNewPlayer(AShooterGameMode* _this, AShooterPlayerController* new_player,
 	UPrimalPlayerData* player_data, AShooterCharacter* player_character,
 	bool is_from_login)
+{
+	// Every login runs through here: nothing may throw out of it, and the original always runs
+	try
+	{
+		RegisterLogin(new_player);
+	}
+	catch (const std::exception& exception)
+	{
+		Log::GetLog()->error("({} {}) Unexpected error {}", __FILE__, __FUNCTION__, exception.what());
+	}
+
+	return AShooterGameMode_HandleNewPlayer_original(_this, new_player, player_data, player_character, is_from_login);
+}
+
+// Adds the player to the database and starts their timed points reward
+void RegisterLogin(AShooterPlayerController* new_player)
 {
 	const uint64 steam_id = ArkApi::IApiUtils::GetSteamIdFromController(new_player);
 
@@ -654,22 +672,33 @@ bool Hook_AShooterGameMode_HandleNewPlayer(AShooterGameMode* _this, AShooterPlay
 		const bool is_added = ArkShop::database->TryAddNewPlayer(steam_id);
 		if (!is_added)
 		{
-			return AShooterGameMode_HandleNewPlayer_original(_this, new_player, player_data, player_character,
-				is_from_login);
+			return;
 		}
 	}
 
-	const bool rewards_enabled = ArkShop::config["General"]["TimedPointsReward"]["Enabled"];
+	// Read without modifying the config: a missing section or key used to throw on every login
+	const nlohmann::json general = ArkShop::config.value("General", nlohmann::json::object());
+	const nlohmann::json rewards = general.value("TimedPointsReward", nlohmann::json::object());
+
+	const bool rewards_enabled = rewards.value("Enabled", false);
 	if (rewards_enabled)
 	{
-		const int interval = ArkShop::config["General"]["TimedPointsReward"]["Interval"];
+		const int interval = rewards.value("Interval", 0);
+		if (interval <= 0)
+		{
+			Log::GetLog()->warn("TimedPointsReward is enabled but Interval is missing or not above 0; no timed points");
+			return;
+		}
 
 		ArkShop::TimedRewards::Get().AddTask(
 			FString::Format("Points_{}", steam_id), steam_id, [steam_id]()
 			{
-				auto groups_map = ArkShop::config["General"]["TimedPointsReward"]["Groups"];
+				// The config may have been reloaded since login
+				const nlohmann::json reward_config = ArkShop::config.value("General", nlohmann::json::object())
+					.value("TimedPointsReward", nlohmann::json::object());
+				const nlohmann::json groups_map = reward_config.value("Groups", nlohmann::json::object());
 
-				const bool stack_rewards = ArkShop::config["General"]["TimedPointsReward"].value("StackRewards", false);
+				const bool stack_rewards = reward_config.value("StackRewards", false);
 
 				int high_points_amount = 0;
 				for (auto group_iter = groups_map.begin(); group_iter != groups_map.end(); ++group_iter)
@@ -702,7 +731,6 @@ bool Hook_AShooterGameMode_HandleNewPlayer(AShooterGameMode* _this, AShooterPlay
 			},
 			interval);
 	}
-	return AShooterGameMode_HandleNewPlayer_original(_this, new_player, player_data, player_character, is_from_login);
 }
 
 void Hook_AShooterGameMode_Logout(AShooterGameMode* _this, AController* exiting)
@@ -734,6 +762,19 @@ FString ArkShop::GetText(const std::string& str, const std::string& fallback)
 	}
 
 	return FString(ArkApi::Tools::Utf8Decode(fallback));
+}
+
+int ArkShop::GetItemsPerPage()
+{
+	const auto general = config.find("General");
+	if (general != config.end() && general->is_object())
+	{
+		const auto setting = general->find("ItemsPerPage");
+		if (setting != general->end() && setting->is_number_integer() && setting->get<long long>() > 0)
+			return static_cast<int>((std::min)(setting->get<long long>(), 1000LL));
+	}
+
+	return 20;
 }
 
 FString ArkShop::ConfigErrorText()
@@ -796,9 +837,18 @@ void ReadConfig()
 		throw std::runtime_error("Can't open config.json");
 	}
 
-	file >> ArkShop::config;
-
+	// Parse into a copy: a syntax error used to leave the live config half read (no Messages, no sections
+	// after the error) until the next good reload
+	nlohmann::json new_config;
+	file >> new_config;
 	file.close();
+
+	if (!new_config.is_object())
+	{
+		throw std::runtime_error("config.json isn't a JSON object");
+	}
+
+	ArkShop::config = std::move(new_config);
 }
 
 void ReloadConfig(APlayerController* player_controller, FString* /*unused*/, bool /*unused*/)
@@ -859,25 +909,32 @@ void ShowHelp(AShooterPlayerController* player_controller, FString* /*unused*/, 
 	}
 }
 
+// Set once Load got past reading the config, so Unload knows there is something to remove
+bool load_started = false;
+
 void Load()
 {
 	Log::Get().Init("ArkShop");
 
+	// An exception thrown out of DllMain takes down the server start. With no usable config the plugin
+	// stays loaded but does nothing; fix config.json and restart.
 	try
 	{
 		ReadConfig();
 	}
 	catch (const std::exception& error)
 	{
-		Log::GetLog()->error(error.what());
-		throw;
+		Log::GetLog()->critical("ArkShop not started, config.json couldn't be read: {}", error.what());
+		return;
 	}
+
+	load_started = true;
 
 	try
 	{
 		const auto& mysql_conf = ArkShop::config["Mysql"];
 
-		const bool use_mysql = mysql_conf["UseMysql"];
+		const bool use_mysql = mysql_conf.value("UseMysql", false);
 		if (use_mysql)
 		{
 			ArkShop::database = std::make_unique<MySql>(
@@ -890,7 +947,7 @@ void Load()
 		}
 		else
 		{
-			const std::string db_path = ArkShop::config["General"]["DbPathOverride"];
+			const std::string db_path = ArkShop::config["General"].value("DbPathOverride", "");
 			ArkShop::database = std::make_unique<SqlLite>(db_path);
 		}
 
@@ -909,24 +966,27 @@ void Load()
 		const FString help = ArkShop::GetText("HelpCmd");
 		if (help != ArkApi::Tools::Utf8Decode("No message").c_str())
 		{
-			ArkApi::GetCommands().AddChatCommand(help, &ShowHelp);
+			ArkApi::GetCommands().AddChatCommand(help, ArkShop::Guard(&ShowHelp, "ShowHelp"));
 		}
 
 		ArkApi::GetHooks().SetHook("AShooterGameMode.HandleNewPlayer_Implementation", &Hook_AShooterGameMode_HandleNewPlayer, &AShooterGameMode_HandleNewPlayer_original);
 		ArkApi::GetHooks().SetHook("AShooterGameMode.Logout", &Hook_AShooterGameMode_Logout, &AShooterGameMode_Logout_original);
 
-		ArkApi::GetCommands().AddConsoleCommand("ArkShop.Reload", &ReloadConfig);
-		ArkApi::GetCommands().AddRconCommand("ArkShop.Reload", &ReloadConfigRcon);
+		ArkApi::GetCommands().AddConsoleCommand("ArkShop.Reload", ArkShop::Guard(&ReloadConfig, "ReloadConfig"));
+		ArkApi::GetCommands().AddRconCommand("ArkShop.Reload", ArkShop::Guard(&ReloadConfigRcon, "ReloadConfigRcon"));
 	}
 	catch (const std::exception& error)
 	{
-		Log::GetLog()->error(error.what());
-		throw;
+		Log::GetLog()->critical("ArkShop failed to start: {}", error.what());
 	}
 }
 
 void Unload()
 {
+	// Nothing was registered if Load stopped at the config
+	if (!load_started)
+		return;
+
 	const FString help = ArkShop::GetText("HelpCmd");
 	if (help != ArkApi::Tools::Utf8Decode("No message").c_str())
 	{
