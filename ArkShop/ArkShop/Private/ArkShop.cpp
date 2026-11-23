@@ -4,6 +4,7 @@
 #include "ArkShop.h"
 
 #include <fstream>
+#include <algorithm>
 #include <limits>
 
 #include <ArkPermissions.h>
