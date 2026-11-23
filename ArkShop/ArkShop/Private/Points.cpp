@@ -4,6 +4,9 @@
 #include "ShopLog.h"
 #include "ArkShopUIHelper.h"
 
+#include <limits>
+#include <string>
+
 namespace ArkShop::Points
 {
 	// Public functions
@@ -52,6 +55,29 @@ namespace ArkShop::Points
 		return database->GetTotalSpent(steam_id);
 	}
 
+	bool RefundPoints(int amount, uint64 steam_id)
+	{
+		if (amount <= 0 || !database)
+			return false;
+
+		if (!database->AddPoints(steam_id, amount))
+			return false;
+
+		// Exported: the points are back at this point, so nothing after it may throw into the caller
+		try
+		{
+			database->AddTotalSpent(steam_id, -amount);
+			ArkShopUI::UpdatePoints(steam_id, GetPoints(steam_id));
+		}
+		catch (const std::exception& exception)
+		{
+			Log::GetLog()->error("({} {}) Refunded {} points to {}, but updating TotalSpent or the UI failed: {}", __FILE__, __FUNCTION__,
+				amount, steam_id, exception.what());
+		}
+
+		return true;
+	}
+
 	bool SetPoints(uint64 steam_id, int new_amount)
 	{
 		const bool is_spend = database->SetPoints(steam_id, new_amount);
@@ -65,6 +91,40 @@ namespace ArkShop::Points
 	}
 
 	// Chat callbacks
+
+	// Message for a trade whose points couldn't be added to the receiver: the reason and whether the
+	// points came back, in one line. {0} is the amount, {1} the receiver.
+	FString TradeRefundText(bool refunded)
+	{
+		return refunded
+			? GetText("TradeRefunded", "<RichColor Color=\"1, 0, 0, 1\">Couldn't send {0} points to {1}: the shop database couldn't be updated. Your {0} points were returned.</>")
+			: GetText("TradeRefundFailed", "<RichColor Color=\"1, 0, 0, 1\">Couldn't send {0} points to {1}: the shop database couldn't be updated, and your {0} points couldn't be returned. Please tell an admin.</>");
+	}
+
+	/**
+	 * \brief Moves the points of a trade. The sender's points are taken first, in one statement that checks the
+	 * balance, so the same points can't be traded twice from two servers. If adding them to the receiver
+	 * fails, they go back to the sender.
+	 * \return True if the trade went through
+	 */
+	bool MoveTradePoints(AShooterPlayerController* sender, uint64 sender_steam_id, uint64 receiver_steam_id, int amount,
+		const FString& receiver_name)
+	{
+		if (!SpendPoints(amount, sender_steam_id))
+		{
+			ArkApi::GetApiUtils().SendChatMessage(sender, GetText("Sender"), *GetText("NoPoints"));
+			return false;
+		}
+
+		if (AddPoints(amount, receiver_steam_id))
+			return true;
+
+		const bool refunded = RefundPoints(amount, sender_steam_id);
+		Log::GetLog()->error("({} {}) Couldn't add {} points to {}; {} {}", __FILE__, __FUNCTION__, amount, receiver_steam_id,
+			refunded ? "refunded to" : "REFUND FAILED for", sender_steam_id);
+		ArkApi::GetApiUtils().SendChatMessage(sender, GetText("Sender"), *TradeRefundText(refunded), amount, *receiver_name);
+		return false;
+	}
 
 	/**
 	 * \brief Send points to the other player (using character name)
@@ -115,24 +175,39 @@ namespace ArkShop::Points
 						return;
 					}
 
-					if (DBHelper::IsPlayerExists(receiver_steam_id) && SpendPoints(amount, sender_steam_id) && AddPoints(
-						amount, receiver_steam_id))
+					if (!DBHelper::IsPlayerExists(receiver_steam_id))
 					{
-						AShooterPlayerController* receiver_player = ArkApi::GetApiUtils().FindPlayerFromSteamId(receiver_steam_id);
-						FString receiver_name = ArkApi::GetApiUtils().GetCharacterName(receiver_player);
+						return;
+					}
 
+					// The receiver is given by Steam ID here and may be offline: everything that needs their
+					// controller has to cope with it being null
+					AShooterPlayerController* receiver_player = ArkApi::GetApiUtils().FindPlayerFromSteamId(receiver_steam_id);
+					const FString receiver_name = receiver_player != nullptr
+						? ArkApi::GetApiUtils().GetCharacterName(receiver_player)
+						: FString(std::to_string(receiver_steam_id));
+
+					if (MoveTradePoints(player_controller, sender_steam_id, receiver_steam_id, amount, receiver_name))
+					{
 						ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"),
 							*GetText("SentPoints"), amount, *receiver_name);
 
 						const FString sender_name = ArkApi::IApiUtils::GetCharacterName(player_controller);
 
-						ArkApi::GetApiUtils().SendChatMessage(receiver_player, GetText("Sender"),
-							*GetText("GotPoints"), amount, *sender_name);
+						if (receiver_player != nullptr)
+						{
+							ArkApi::GetApiUtils().SendChatMessage(receiver_player, GetText("Sender"),
+								*GetText("GotPoints"), amount, *sender_name);
+						}
+
+						const FString receiver_steam_name = receiver_player != nullptr
+							? ArkApi::IApiUtils::GetSteamName(receiver_player)
+							: receiver_name;
 
 						const std::wstring log = fmt::format(TEXT("[{}] {}({}) Traded points with: {}({}) Amount: {}"),
 							*ArkShop::SetMapName(),
 							*ArkApi::IApiUtils::GetSteamName(player_controller), sender_steam_id,
-							*ArkApi::IApiUtils::GetSteamName(receiver_player), receiver_steam_id,
+							*receiver_steam_name, receiver_steam_id,
 							amount);
 
 						ShopLog::GetLog()->info(ArkApi::Tools::Utf8Encode(log));
@@ -199,8 +274,8 @@ namespace ArkShop::Points
 						return;
 					}
 
-					if (DBHelper::IsPlayerExists(receiver_steam_id) && SpendPoints(amount, sender_steam_id) && AddPoints(
-						amount, receiver_steam_id))
+					if (DBHelper::IsPlayerExists(receiver_steam_id) &&
+						MoveTradePoints(player_controller, sender_steam_id, receiver_steam_id, amount, receiver_name))
 					{
 						ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"),
 							*GetText("SentPoints"), amount, *receiver_name);
@@ -297,6 +372,10 @@ namespace ArkShop::Points
 				return false;
 			}
 
+			// A balance below zero is never valid
+			if (amount < 0)
+				return false;
+
 			return DBHelper::IsPlayerExists(steam_id) && SetPoints(steam_id, amount);
 		}
 
@@ -324,6 +403,11 @@ namespace ArkShop::Points
 				return false;
 			}
 
+			// -INT_MIN doesn't fit in an int
+			if (amount == (std::numeric_limits<int>::min)())
+				return false;
+
+			// A negative amount is taken only if the balance covers it (SpendPoints checks in the same statement)
 			if (DBHelper::IsPlayerExists(steam_id))
 			{
 				return amount >= 0

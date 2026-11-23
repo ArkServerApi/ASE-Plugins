@@ -4,6 +4,7 @@
 #include "ArkShop.h"
 
 #include <fstream>
+#include <limits>
 
 #include <ArkPermissions.h>
 #include <DBHelper.h>
@@ -354,9 +355,14 @@ FCustomItemData ArkShop::GetDinoCustomItemData(APrimalDinoCharacter* dino, UPrim
 	return customItemData;
 }
 
-void HandleStryder(APrimalDinoCharacter* dino, int stryderhead, int stryderchest)
+// False if the dino had to be destroyed, so the caller doesn't use it or report success
+bool HandleStryder(APrimalDinoCharacter* dino, int stryderhead, int stryderchest)
 {
-	if (stryderhead >= 0 && stryderhead < 3)
+	UPrimalInventoryComponent* dino_inventory = dino->MyInventoryComponentField();
+	if (dino_inventory == nullptr)
+		return true;
+
+	if (stryderhead >= 0 && stryderhead < 4)
 	{
 		FString attachmentBP("");
 		switch (stryderhead)
@@ -375,14 +381,14 @@ void HandleStryder(APrimalDinoCharacter* dino, int stryderhead, int stryderchest
 			break;
 		}
 
-		UPrimalItem* head = dino->MyInventoryComponentField()->GetEquippedItemOfType(EPrimalEquipmentType::Hat);
+		UPrimalItem* head = dino_inventory->GetEquippedItemOfType(EPrimalEquipmentType::Hat);
 		if (head)
 		{
 			head->bForceDropDestruction().Set(true);
 			head->RemoveItemFromInventory(true, false);
 
 			UClass* Class = UVictoryCore::BPLoadClass(&attachmentBP);
-			UPrimalItem* item = UPrimalItem::AddNewItem(Class, dino->MyInventoryComponentField(), true, true, 1, true, 1, false, 0, false, nullptr, 0, false, false);
+			UPrimalItem* item = UPrimalItem::AddNewItem(Class, dino_inventory, true, true, 1, true, 1, false, 0, false, nullptr, 0, false, false);
 			if (item)
 			{
 				UProperty* setHeadAttachment = dino->FindProperty(FName("set head attachment", EFindName::FNAME_Add));
@@ -396,7 +402,7 @@ void HandleStryder(APrimalDinoCharacter* dino, int stryderhead, int stryderchest
 			else
 			{
 				dino->Destroy(false, false);
-				return;
+				return false;
 			}
 		}
 	}
@@ -420,14 +426,14 @@ void HandleStryder(APrimalDinoCharacter* dino, int stryderhead, int stryderchest
 			break;
 		}
 
-		UPrimalItem* chest = dino->MyInventoryComponentField()->GetEquippedItemOfType(EPrimalEquipmentType::Shirt);
+		UPrimalItem* chest = dino_inventory->GetEquippedItemOfType(EPrimalEquipmentType::Shirt);
 		if (chest)
 		{
 			chest->bForceDropDestruction().Set(true);
 			chest->RemoveItemFromInventory(true, false);
 
 			UClass* Class = UVictoryCore::BPLoadClass(&attachmentBP);
-			UPrimalItem* item = UPrimalItem::AddNewItem(Class, dino->MyInventoryComponentField(), true, true, 1, true, 1, false, 0, false, nullptr, 0, false, false);
+			UPrimalItem* item = UPrimalItem::AddNewItem(Class, dino_inventory, true, true, 1, true, 1, false, 0, false, nullptr, 0, false, false);
 			if (item)
 			{
 				UProperty* setChestAttachment = dino->FindProperty(FName("set chest attachment", EFindName::FNAME_Add));
@@ -441,10 +447,12 @@ void HandleStryder(APrimalDinoCharacter* dino, int stryderhead, int stryderchest
 			else
 			{
 				dino->Destroy(false, false);
-				return;
+				return false;
 			}
 		}
 	}
+
+	return true;
 }
 
 void HandleGacha(APrimalDinoCharacter* dino, nlohmann::json resourceOverrides)
@@ -499,7 +507,10 @@ bool ArkShop::GiveDino(AShooterPlayerController* player_controller, int level, b
 	if (dino)
 	{
 		if (fblueprint.Contains("Blueprint'/Game/Genesis2/Dinos/TekStrider/TekStrider_Character_BP.TekStrider_Character_BP'"))
-			HandleStryder(dino, stryderhead, stryderchest);
+		{
+			if (!HandleStryder(dino, stryderhead, stryderchest))
+				return false;
+		}
 		else if (fblueprint.Contains("Blueprint'/Game/Extinction/Dinos/Gacha/Gacha_Character_BP.Gacha_Character_BP'"))
 			HandleGacha(dino, resourceOverrides);
 
@@ -707,7 +718,57 @@ void Hook_AShooterGameMode_Logout(AShooterGameMode* _this, AController* exiting)
 
 FString ArkShop::GetText(const std::string& str)
 {
-	return FString(ArkApi::Tools::Utf8Decode(config["Messages"].value(str, "No message")));
+	return GetText(str, "No message");
+}
+
+FString ArkShop::GetText(const std::string& str, const std::string& fallback)
+{
+	// Look the message up without modifying the config, and without throwing if Messages or the entry
+	// is missing or not a string
+	const auto messages = config.find("Messages");
+	if (messages != config.end() && messages->is_object())
+	{
+		const auto message = messages->find(str);
+		if (message != messages->end() && message->is_string())
+			return FString(ArkApi::Tools::Utf8Decode(message->get<std::string>()));
+	}
+
+	return FString(ArkApi::Tools::Utf8Decode(fallback));
+}
+
+FString ArkShop::ConfigErrorText()
+{
+	return GetText("ConfigError", "<RichColor Color=\"1, 0, 0, 1\">This isn't set up correctly. Please tell an admin.</>");
+}
+
+bool ArkShop::MultiplyAmount(long long value, long long amount, int& out)
+{
+	// Both come from ints, so the 64-bit product can't overflow
+	const long long result = value * amount;
+	if (result < 0 || result > (std::numeric_limits<int>::max)())
+		return false;
+
+	out = static_cast<int>(result);
+	return true;
+}
+
+bool ArkShop::IsAmountAllowed(AShooterPlayerController* player_controller, int amount)
+{
+	long long max_amount = 1000;
+	const auto general = config.find("General");
+	if (general != config.end() && general->is_object())
+	{
+		const auto setting = general->find("MaxAmountPerCommand");
+		if (setting != general->end() && setting->is_number_integer() && setting->get<long long>() > 0)
+			max_amount = setting->get<long long>();
+	}
+
+	if (amount <= max_amount)
+		return true;
+
+	ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"),
+		*GetText("AmountTooHigh", "<RichColor Color=\"1, 0, 0, 1\">The amount can't be higher than {0}</>"), max_amount);
+	return false;
 }
 
 bool ArkShop::IsStoreEnabled(AShooterPlayerController* player_controller)

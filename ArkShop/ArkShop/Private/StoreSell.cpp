@@ -36,20 +36,32 @@ namespace ArkShop::StoreSell
 	{
 		bool success = false;
 
-		const int price = item_entry.value("Price", 1) * amount;
-		if (price <= 0)
+		if (!IsAmountAllowed(player_controller, amount))
+		{
+			return false;
+		}
+
+		// 64-bit, so a large amount can't wrap around (a negative needed amount used to sell nothing for points)
+		int price;
+		if (!MultiplyAmount(item_entry.value("Price", 1), amount, price) || price <= 0)
 		{
 			return false;
 		}
 
 		const FString blueprint = FString(item_entry.value("Blueprint", "").c_str());
-		const int needed_amount = item_entry.value("Amount", 1) * amount;
-		if (needed_amount <= 0)
+		int needed_amount;
+		if (!MultiplyAmount(item_entry.value("Amount", 1), amount, needed_amount) || needed_amount <= 0)
 		{
 			return false;
 		}
 
-		UPrimalInventoryComponent* inventory = player_controller->GetPlayerCharacter()->MyInventoryComponentField();
+		AShooterCharacter* character = player_controller->GetPlayerCharacter();
+		if (character == nullptr)
+		{
+			return false;
+		}
+
+		UPrimalInventoryComponent* inventory = character->MyInventoryComponentField();
 		if (inventory == nullptr)
 		{
 			return false;

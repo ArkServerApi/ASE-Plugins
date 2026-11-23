@@ -516,7 +516,7 @@ namespace ArkShop::Kits
 					return;
 				}
 
-				if (amount <= 0)
+				if (amount <= 0 || !IsAmountAllowed(player_controller, amount))
 				{
 					return;
 				}
@@ -541,15 +541,24 @@ namespace ArkShop::Kits
 					return;
 				}
 
-				const int final_price = price * amount;
-				if (final_price <= 0)
+				// 64-bit, so a large amount can't wrap the price around to something cheap
+				int final_price;
+				if (price < 0 || !MultiplyAmount(price, amount, final_price) || final_price <= 0)
 				{
 					return;
 				}
 
-				if (Points::GetPoints(steam_id) >= final_price && Points::SpendPoints(final_price, steam_id))
+				if (Points::SpendPoints(final_price, steam_id))
 				{
-					ChangeKitAmount(kit_name, amount, steam_id);
+					if (!ChangeKitAmount(kit_name, amount, steam_id))
+					{
+						// The kit couldn't be saved: give the points back instead of keeping them for nothing
+						Log::GetLog()->error("({} {}) Couldn't add kit {} x{} for {}; refunding {} points", __FILE__, __FUNCTION__,
+							kit_name.ToString(), amount, steam_id, final_price);
+						Points::RefundPoints(final_price, steam_id);
+						ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *GetText("RefundError"));
+						return;
+					}
 
 					ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"),
 						*GetText("BoughtKit"), *kit_name);

@@ -68,9 +68,11 @@ public:
 	{
 		try
 		{
-			const auto result = db_.query(fmt::format("SELECT count(1) FROM {} WHERE SteamId = {};", table_players_, steam_id)).get_value<int>();
-
-			return result > 0;
+			// The bool get_value leaves the value alone and returns false when there is no row; the
+			// get_value<int>() form returned an uninitialised int then (also when the query failed)
+			int count = 0;
+			auto result = db_.query(fmt::format("SELECT count(1) FROM {} WHERE SteamId = {};", table_players_, steam_id));
+			return result && result.get_value(count) && count > 0;
 		}
 		catch (const std::exception& exception)
 		{
@@ -127,7 +129,9 @@ public:
 
 		try
 		{
-			points = db_.query(fmt::format("SELECT Points FROM {} WHERE SteamId = {};", table_players_, steam_id)).get_value<int>();
+			auto result = db_.query(fmt::format("SELECT Points FROM {} WHERE SteamId = {};", table_players_, steam_id));
+			if (!result || !result.get_value(points))
+				points = 0;
 		}
 		catch (const std::exception& exception)
 		{
@@ -173,8 +177,16 @@ public:
 
 		try
 		{
+			// Only if the balance covers it, in one statement: a purchase or trade on another server using the
+			// same database can't spend the same points in between, and the balance can't go negative
+			const auto result = db_.query(fmt::format("UPDATE {} SET Points = Points - {} WHERE SteamId = {} AND Points >= {};",
+				table_players_, amount, steam_id, amount));
+			if (!result || mysql_affected_rows(db_) != 1)
+				return false;
+
+			// Counted only once the points were actually taken
 			AddTotalSpent(steam_id, amount);
-			return db_.query(fmt::format("UPDATE {} SET Points = Points - {} WHERE SteamId = {};", table_players_, amount, steam_id));
+			return true;
 		}
 		catch (const std::exception& exception)
 		{
@@ -185,12 +197,13 @@ public:
 
 	bool AddTotalSpent(uint64 steam_id, int amount) override
 	{
-		if (amount < 0)
-			return false;
+		// Negative for a refund; never below 0
+		if (amount == 0)
+			return true;
 
 		try
 		{
-			return db_.query(fmt::format("UPDATE {} SET TotalSpent = TotalSpent+{} WHERE SteamId = {}", table_players_, amount, steam_id));
+			return db_.query(fmt::format("UPDATE {} SET TotalSpent = GREATEST(TotalSpent + {}, 0) WHERE SteamId = {};", table_players_, amount, steam_id));
 		}
 		catch (const std::exception& exception)
 		{
@@ -205,7 +218,9 @@ public:
 
 		try
 		{
-			points = db_.query(fmt::format("SELECT TotalSpent FROM {} WHERE SteamId = {};", table_players_, steam_id)).get_value<int>();
+			auto result = db_.query(fmt::format("SELECT TotalSpent FROM {} WHERE SteamId = {};", table_players_, steam_id));
+			if (!result || !result.get_value(points))
+				points = 0;
 		}
 		catch (const std::exception& exception)
 		{

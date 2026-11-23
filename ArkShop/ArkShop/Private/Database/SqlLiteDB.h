@@ -165,7 +165,10 @@ public:
 
 		try
 		{
-			db_ << "UPDATE Players SET Points = Points - ? WHERE SteamId = ?;" << amount << steam_id;
+			// Only if the balance covers it, in one statement, so the balance can't go negative
+			db_ << "UPDATE Players SET Points = Points - ? WHERE SteamId = ? AND Points >= ?;" << amount << steam_id << amount;
+			if (sqlite3_changes(db_.connection().get()) != 1)
+				return false;
 		}
 		catch (const sqlite::sqlite_exception& exception)
 		{
@@ -173,17 +176,20 @@ public:
 			return false;
 		}
 
+		// SQLite never counted TotalSpent; count it as the MySQL backend does
+		AddTotalSpent(steam_id, amount);
 		return true;
 	}
 
 	bool AddTotalSpent(uint64 steam_id, int amount) override
 	{
-		if (amount < 0)
-			return false;
+		// Negative for a refund; never below 0. (This used to overwrite the total instead of adding to it.)
+		if (amount == 0)
+			return true;
 
 		try
 		{
-			db_ << "UPDATE Players SET TotalSpent = ? WHERE SteamId = ?;" << amount << steam_id;
+			db_ << "UPDATE Players SET TotalSpent = MAX(TotalSpent + ?, 0) WHERE SteamId = ?;" << amount << steam_id;
 		}
 		catch (const sqlite::sqlite_exception& exception)
 		{

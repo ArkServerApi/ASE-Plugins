@@ -33,6 +33,13 @@ namespace ArkShop::Points
 	int GetTotalSpent(uint64 steam_id);
 
 	/**
+	* \brief Gives back points taken for something that then failed: adds them without the "received points"
+	* message and takes them off TotalSpent.
+	* \return True if the points were added back
+	*/
+	SHOP_API bool RefundPoints(int amount, uint64 steam_id);
+
+	/**
 	* \brief Change points amount for the specific player
 	* \param steam_id Players steam id
 	* \param new_amount New amount of points
