@@ -41,9 +41,18 @@ namespace ArkShop::StoreSell
 			return false;
 		}
 
-		// 64-bit, so a large amount can't wrap around (a negative needed amount used to sell nothing for points)
+		// Items given in exchange ("Gives", same fields as a shop item's "Items"), resolved before anything
+		// is taken. "Give" is accepted too.
+		const char* gives_key = item_entry.find("Gives") != item_entry.end() ? "Gives" : "Give";
+		std::vector<ResolvedItem> gives;
+		if (!ResolveItems(player_controller, item_entry, gives_key, amount, gives))
+		{
+			return false;
+		}
+
+		// Points paid out, in 64-bit so a large amount can't wrap around. May be 0 when the sale gives items.
 		int price;
-		if (!MultiplyAmount(item_entry.value("Price", 1), amount, price) || price <= 0)
+		if (!MultiplyAmount(item_entry.value("Price", 1), amount, price) || price < 0 || (price == 0 && gives.empty()))
 		{
 			return false;
 		}
@@ -114,11 +123,13 @@ namespace ArkShop::StoreSell
 				}
 			}
 
-			if (!Points::AddPoints(price, steam_id))
+			if (price > 0 && !Points::AddPoints(price, steam_id))
 			{
 				ShopLog::GetLog()->error("Unexpected error when selling {} for {}", blueprint.ToString(), steam_id);
 				return false;
 			}
+
+			GiveItems(inventory, gives);
 
 			ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *GetText("SoldItems"));
 

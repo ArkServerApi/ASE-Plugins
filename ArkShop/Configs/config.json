@@ -341,6 +341,21 @@
       "Price": 10,
       "Amount": 100,
       "Blueprint": "Blueprint'/Game/Mods/Stack50/Resources/PrimalItemResource_Stone_Child.PrimalItemResource_Stone_Child'"
+    },
+    "ingots": {
+      "Type": "item",
+      "Description": "200x metal for 20x metal ingot",
+      "Price": 0,
+      "Amount": 200,
+      "Blueprint": "Blueprint'/Game/PrimalEarth/CoreBlueprints/Resources/PrimalItemResource_Metal.PrimalItemResource_Metal'",
+      "Gives": [
+        {
+          "Blueprint": "Blueprint'/Game/PrimalEarth/CoreBlueprints/Resources/PrimalItemResource_MetalIngot.PrimalItemResource_MetalIngot'",
+          "Amount": 20,
+          "Quality": 0,
+          "ForceBlueprint": false
+        }
+      ]
     }
   },
   "Messages": {

@@ -850,6 +850,100 @@ bool ArkShop::IsAmountAllowed(AShooterPlayerController* player_controller, int a
 	return false;
 }
 
+bool ArkShop::ResolveItems(AShooterPlayerController* player_controller, const nlohmann::json& entry, const char* key,
+	int amount, std::vector<ResolvedItem>& out)
+{
+	out.clear();
+
+	try
+	{
+		const nlohmann::json entries = entry.value(key, nlohmann::json::array());
+		if (!entries.is_array())
+		{
+			throw std::runtime_error("the item list isn't an array");
+		}
+
+		for (const auto& item : entries)
+		{
+			ResolvedItem resolved;
+			resolved.quality = item.value("Quality", 0.f);
+			resolved.force_blueprint = item.value("ForceBlueprint", false);
+			resolved.armor = item.value("Armor", 0);
+			resolved.durability = item.value("Durability", 0);
+			resolved.damage = item.value("Damage", 0);
+
+			const int default_amount = item.value("Amount", 1);
+			const std::string blueprint = item.value("Blueprint", "");
+			FString fblueprint(blueprint.c_str());
+
+			resolved.item_class = UVictoryCore::BPLoadClass(&fblueprint);
+			if (resolved.item_class == nullptr || default_amount <= 0 ||
+				!MultiplyAmount(default_amount, amount, resolved.total_amount))
+			{
+				Log::GetLog()->error("({} {}) Item has a blueprint that can't be loaded or a bad amount: {}", __FILE__, __FUNCTION__, blueprint);
+				ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *ConfigErrorText());
+				return false;
+			}
+
+			UPrimalItem* item_cdo = static_cast<UPrimalItem*>(resolved.item_class->GetDefaultObject(true));
+			if (item_cdo)
+			{
+				resolved.stacks_in_one = item_cdo->GetMaxItemQuantity(ArkApi::GetApiUtils().GetWorld()) <= 1;
+			}
+
+			out.push_back(resolved);
+		}
+	}
+	catch (const std::exception& exception)
+	{
+		Log::GetLog()->error("({} {}) Item list has an invalid entry: {}", __FILE__, __FUNCTION__, exception.what());
+		ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *ConfigErrorText());
+		return false;
+	}
+
+	return true;
+}
+
+void ArkShop::GiveItems(UPrimalInventoryComponent* inventory, const std::vector<ResolvedItem>& items)
+{
+	for (const auto& item : items)
+	{
+		if (item.stacks_in_one)
+		{
+			TArray<UPrimalItem*> out_items{};
+			for (int i = 0; i < item.total_amount; ++i)
+			{
+				UPrimalItem* new_item = UPrimalItem::AddNewItem(
+					item.item_class,
+					inventory,
+					false,
+					false,
+					item.quality,
+					!item.force_blueprint,
+					1,
+					item.force_blueprint,
+					0,
+					false,
+					nullptr,
+					0,
+					false,
+					false
+				);
+				if (new_item != nullptr)
+				{
+					out_items.Add(new_item);
+				}
+			}
+			ApplyItemStats(out_items, item.armor, item.durability, item.damage);
+		}
+		else
+		{
+			inventory->IncrementItemTemplateQuantity(item.item_class, item.total_amount, true,
+				item.force_blueprint, nullptr, nullptr, false, false, false, false, true, false, true);
+		}
+	}
+}
+
 bool ArkShop::IsStoreEnabled(AShooterPlayerController* player_controller)
 {
 	if (!store_enabled)

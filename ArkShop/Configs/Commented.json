@@ -348,6 +348,21 @@
       "Price": 10,
       "Amount": 100,
       "Blueprint": "Blueprint'/Game/Mods/Stack50/Resources/PrimalItemResource_Stone_Child.PrimalItemResource_Stone_Child'"
+    },
+    "ingots": {
+      "Type": "item",
+      "Description": "200x metal for 20x metal ingot",
+      "Price": 0, // Points paid out; 0 allowed when "Gives" is set
+      "Amount": 200,
+      "Blueprint": "Blueprint'/Game/PrimalEarth/CoreBlueprints/Resources/PrimalItemResource_Metal.PrimalItemResource_Metal'",
+      "Gives": [ // Items given in exchange, same fields as a shop item's "Items"
+        {
+          "Blueprint": "Blueprint'/Game/PrimalEarth/CoreBlueprints/Resources/PrimalItemResource_MetalIngot.PrimalItemResource_MetalIngot'",
+          "Amount": 20,
+          "Quality": 0,
+          "ForceBlueprint": false
+        }
+      ]
     }
   },
   "Messages": {

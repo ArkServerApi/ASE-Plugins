@@ -5,6 +5,7 @@
 #include "json.hpp"
 
 #include <functional>
+#include <vector>
 
 namespace ArkShop
 {
@@ -66,6 +67,36 @@ namespace ArkShop
 	 * tells the player if it is too high.
 	 */
 	bool IsAmountAllowed(AShooterPlayerController* player_controller, int amount);
+
+	/**
+	 * \brief An item ready to give: its loaded class and settings, with the quantity for the whole purchase or sale
+	 */
+	struct ResolvedItem
+	{
+		UClass* item_class = nullptr;
+		float quality = 0.f;
+		bool force_blueprint = false;
+		int total_amount = 0;
+		bool stacks_in_one = false;
+		int armor = 0;
+		int durability = 0;
+		int damage = 0;
+	};
+
+	/**
+	 * \brief Reads the item list under key in entry (missing = no items), multiplies each Amount by amount
+	 * and loads each class.
+	 *
+	 * Call before taking anything from the player. Returns false if an entry can't be read, its quantity
+	 * doesn't fit, or its blueprint can't be loaded; the reason is logged and the player gets ConfigError.
+	 */
+	bool ResolveItems(AShooterPlayerController* player_controller, const nlohmann::json& entry, const char* key,
+		int amount, std::vector<ResolvedItem>& out);
+
+	/**
+	 * \brief Gives resolved items to an inventory, with their Armor, Durability and Damage applied
+	 */
+	void GiveItems(UPrimalInventoryComponent* inventory, const std::vector<ResolvedItem>& items);
 	bool IsStoreEnabled(AShooterPlayerController* player_controller);
 	void ToogleStore(bool enabled, const FString& reason = "");
 

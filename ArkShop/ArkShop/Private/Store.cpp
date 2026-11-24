@@ -42,48 +42,10 @@ namespace ArkShop::Store
 		}
 
 		// Resolve every item before taking any points: a misspelled blueprint used to take the points and give nothing
-		struct PreparedItem
+		std::vector<ResolvedItem> prepared;
+		if (!ResolveItems(player_controller, item_entry, "Items", amount, prepared))
 		{
-			UClass* item_class = nullptr;
-			float quality = 0.f;
-			bool force_blueprint = false;
-			int total_amount = 0;
-			bool stacks_in_one = false;
-			int armor = 0;
-			int durability = 0;
-			int damage = 0;
-		};
-
-		std::vector<PreparedItem> prepared;
-		for (const auto& item : item_entry.value("Items", nlohmann::json::array()))
-		{
-			PreparedItem prepared_item;
-			prepared_item.quality = item.value("Quality", 0.f);
-			prepared_item.force_blueprint = item.value("ForceBlueprint", false);
-			prepared_item.armor = item.value("Armor", 0);
-			prepared_item.durability = item.value("Durability", 0);
-			prepared_item.damage = item.value("Damage", 0);
-
-			const int default_amount = item.value("Amount", 1);
-			std::string blueprint = item.value("Blueprint", "");
-			FString fblueprint(blueprint.c_str());
-
-			prepared_item.item_class = UVictoryCore::BPLoadClass(&fblueprint);
-			if (prepared_item.item_class == nullptr || default_amount <= 0 ||
-				!MultiplyAmount(default_amount, amount, prepared_item.total_amount))
-			{
-				Log::GetLog()->error("({} {}) Shop item has a blueprint that can't be loaded or a bad amount: {}", __FILE__, __FUNCTION__, blueprint);
-				ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *ConfigErrorText());
-				return false;
-			}
-
-			UPrimalItem* item_cdo = static_cast<UPrimalItem*>(prepared_item.item_class->GetDefaultObject(true));
-			if (item_cdo)
-			{
-				prepared_item.stacks_in_one = item_cdo->GetMaxItemQuantity(ArkApi::GetApiUtils().GetWorld()) <= 1;
-			}
-
-			prepared.push_back(prepared_item);
+			return false;
 		}
 
 		// Takes the points only if the balance covers them, in one statement
@@ -94,42 +56,7 @@ namespace ArkShop::Store
 			return false;
 		}
 
-		for (const auto& prepared_item : prepared)
-		{
-			if (prepared_item.stacks_in_one)
-			{
-				TArray<UPrimalItem*> out_items{};
-				for (int i = 0; i < prepared_item.total_amount; ++i)
-				{
-					UPrimalItem* new_item = UPrimalItem::AddNewItem(
-						prepared_item.item_class,
-						inventory,
-						false,
-						false,
-						prepared_item.quality,
-						!prepared_item.force_blueprint,
-						1,
-						prepared_item.force_blueprint,
-						0,
-						false,
-						nullptr,
-						0,
-						false,
-						false
-					);
-					if (new_item != nullptr)
-					{
-						out_items.Add(new_item);
-					}
-				}
-				ApplyItemStats(out_items, prepared_item.armor, prepared_item.durability, prepared_item.damage);
-			}
-			else
-			{
-				inventory->IncrementItemTemplateQuantity(prepared_item.item_class, prepared_item.total_amount, true,
-					prepared_item.force_blueprint, nullptr, nullptr, false, false, false, false, true, false, true);
-			}
-		}
+		GiveItems(inventory, prepared);
 
 		ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"),
 			*GetText("BoughtItem"));
