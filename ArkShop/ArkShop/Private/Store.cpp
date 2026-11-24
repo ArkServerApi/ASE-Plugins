@@ -116,44 +116,15 @@ namespace ArkShop::Store
 		const int price = item_entry.value("Price", 0);
 
 		// Format the commands before taking any points: a bad placeholder used to throw after the points were spent
-		std::vector<std::pair<FString, bool>> commands;
-		try
+		std::vector<ShopCommand> commands;
+		if (!BuildCommands(player_controller, steam_id, item_entry, "Items", commands))
 		{
-			for (const auto& item : item_entry.value("Items", nlohmann::json::array()))
-			{
-				const std::string command = item.value("Command", "");
-
-				FString fcommand = fmt::format(
-					command, fmt::arg("steamid", steam_id),
-					fmt::arg("playerid", ArkApi::GetApiUtils().GetPlayerID(player_controller)),
-					fmt::arg("tribeid", ArkApi::GetApiUtils().GetTribeID(player_controller))
-				).c_str();
-
-				commands.emplace_back(fcommand, item.value("ExecuteAsAdmin", false));
-			}
-		}
-		catch (const std::exception& exception)
-		{
-			Log::GetLog()->error("({} {}) Couldn't prepare the commands for {}: {}", __FILE__, __FUNCTION__, steam_id, exception.what());
-			ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *ConfigErrorText());
 			return false;
 		}
 
 		if (Points::SpendPoints(price, steam_id))
 		{
-			for (auto& [fcommand, exec_as_admin] : commands)
-			{
-				const bool was_admin = player_controller->bIsAdmin()();
-
-				if (!was_admin && exec_as_admin)
-					player_controller->bIsAdmin() = true;
-
-				FString result;
-				((APlayerController*)player_controller)->ConsoleCommand(&result, &fcommand, false);
-
-				if (!was_admin && exec_as_admin)
-					player_controller->bIsAdmin() = false;
-			}
+			RunCommands(player_controller, commands);
 
 			ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"),
 				*GetText("BoughtItem"));

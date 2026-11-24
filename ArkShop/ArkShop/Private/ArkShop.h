@@ -97,6 +97,29 @@ namespace ArkShop
 	 * \brief Gives resolved items to an inventory, with their Armor, Durability and Damage applied
 	 */
 	void GiveItems(UPrimalInventoryComponent* inventory, const std::vector<ResolvedItem>& items);
+
+	/**
+	 * \brief A console command of a shop or sell entry, already formatted for the player
+	 */
+	struct ShopCommand
+	{
+		FString command;
+		bool exec_as_admin = false;
+	};
+
+	/**
+	 * \brief Formats the "Command" of each entry in the list under key ({steamid}, {playerid}, {tribeid}).
+	 *
+	 * Call before taking anything from the player. Returns false if an entry can't be read or a command
+	 * can't be formatted; the reason is logged and the player gets ConfigError.
+	 */
+	bool BuildCommands(AShooterPlayerController* player_controller, uint64 steam_id, const nlohmann::json& entry,
+		const char* key, std::vector<ShopCommand>& out);
+
+	/**
+	 * \brief Runs commands made by BuildCommands as the player, as admin for those with ExecuteAsAdmin
+	 */
+	void RunCommands(AShooterPlayerController* player_controller, std::vector<ShopCommand>& commands);
 	bool IsStoreEnabled(AShooterPlayerController* player_controller);
 	void ToogleStore(bool enabled, const FString& reason = "");
 

@@ -50,9 +50,19 @@ namespace ArkShop::StoreSell
 			return false;
 		}
 
-		// Points paid out, in 64-bit so a large amount can't wrap around. May be 0 when the sale gives items.
+		// Console commands run once per unit sold ("Commands", same fields as a command shop item: Command,
+		// ExecuteAsAdmin, placeholders {steamid} {playerid} {tribeid}), formatted before anything is taken
+		std::vector<ShopCommand> commands;
+		if (!BuildCommands(player_controller, steam_id, item_entry, "Commands", commands))
+		{
+			return false;
+		}
+
+		// Points paid out, in 64-bit so a large amount can't wrap around. May be 0 when the sale gives items
+		// or runs commands instead.
 		int price;
-		if (!MultiplyAmount(item_entry.value("Price", 1), amount, price) || price < 0 || (price == 0 && gives.empty()))
+		if (!MultiplyAmount(item_entry.value("Price", 1), amount, price) || price < 0 ||
+			(price == 0 && gives.empty() && commands.empty()))
 		{
 			return false;
 		}
@@ -130,6 +140,11 @@ namespace ArkShop::StoreSell
 			}
 
 			GiveItems(inventory, gives);
+
+			for (int i = 0; i < amount && !commands.empty(); ++i)
+			{
+				RunCommands(player_controller, commands);
+			}
 
 			ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *GetText("SoldItems"));
 

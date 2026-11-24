@@ -944,6 +944,61 @@ void ArkShop::GiveItems(UPrimalInventoryComponent* inventory, const std::vector<
 	}
 }
 
+bool ArkShop::BuildCommands(AShooterPlayerController* player_controller, uint64 steam_id, const nlohmann::json& entry,
+	const char* key, std::vector<ShopCommand>& out)
+{
+	out.clear();
+
+	try
+	{
+		const nlohmann::json entries = entry.value(key, nlohmann::json::array());
+		if (!entries.is_array())
+		{
+			throw std::runtime_error("the command list isn't an array");
+		}
+
+		for (const auto& item : entries)
+		{
+			const std::string command = item.value("Command", "");
+
+			ShopCommand shop_command;
+			shop_command.command = fmt::format(
+				command, fmt::arg("steamid", steam_id),
+				fmt::arg("playerid", ArkApi::GetApiUtils().GetPlayerID(player_controller)),
+				fmt::arg("tribeid", ArkApi::GetApiUtils().GetTribeID(player_controller))
+			).c_str();
+			shop_command.exec_as_admin = item.value("ExecuteAsAdmin", false);
+
+			out.push_back(shop_command);
+		}
+	}
+	catch (const std::exception& exception)
+	{
+		Log::GetLog()->error("({} {}) Couldn't prepare the commands for {}: {}", __FILE__, __FUNCTION__, steam_id, exception.what());
+		ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *ConfigErrorText());
+		return false;
+	}
+
+	return true;
+}
+
+void ArkShop::RunCommands(AShooterPlayerController* player_controller, std::vector<ShopCommand>& commands)
+{
+	for (auto& shop_command : commands)
+	{
+		const bool was_admin = player_controller->bIsAdmin()();
+
+		if (!was_admin && shop_command.exec_as_admin)
+			player_controller->bIsAdmin() = true;
+
+		FString result;
+		((APlayerController*)player_controller)->ConsoleCommand(&result, &shop_command.command, false);
+
+		if (!was_admin && shop_command.exec_as_admin)
+			player_controller->bIsAdmin() = false;
+	}
+}
+
 bool ArkShop::IsStoreEnabled(AShooterPlayerController* player_controller)
 {
 	if (!store_enabled)

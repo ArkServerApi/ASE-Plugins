@@ -363,6 +363,19 @@
           "ForceBlueprint": false
         }
       ]
+    },
+    "manticore_gamma": {
+      "Type": "item",
+      "Description": "1x Manticore trophy (gamma) for the gamma Manticore win",
+      "Price": 0,
+      "Amount": 1,
+      "Blueprint": "Blueprint'/Game/ScorchedEarth/Structures/TrophyHeads/Manticore_Trophy/PrimalItemTrophy_Manticore_Gamma.PrimalItemTrophy_Manticore_Gamma'",
+      "Commands": [ // Run once per unit sold; {steamid} {playerid} {tribeid}
+        {
+          "Command": "DefeatBoss {playerid} Manticore 0",
+          "ExecuteAsAdmin": true
+        }
+      ]
     }
   },
   "Messages": {
