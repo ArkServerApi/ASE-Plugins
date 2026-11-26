@@ -6,8 +6,6 @@
 
 #include "IDatabase.h"
 
-#pragma comment(lib, "mysqlclient.lib")
-
 class MySql : public IDatabase
 {
 public:
