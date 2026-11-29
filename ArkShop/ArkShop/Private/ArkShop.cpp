@@ -413,8 +413,8 @@ bool HandleStryder(APrimalDinoCharacter* dino, int stryderhead, int stryderchest
 			head->bForceDropDestruction().Set(true);
 			head->RemoveItemFromInventory(true, false);
 
-			UClass* Class = UVictoryCore::BPLoadClass(&attachmentBP);
-			UPrimalItem* item = UPrimalItem::AddNewItem(Class, dino_inventory, true, true, 1, true, 1, false, 0, false, nullptr, 0, false, false);
+			UClass* attachment_class = UVictoryCore::BPLoadClass(&attachmentBP);
+			UPrimalItem* item = UPrimalItem::AddNewItem(attachment_class, dino_inventory, true, true, 1, true, 1, false, 0, false, nullptr, 0, false, false);
 			if (item)
 			{
 				UProperty* setHeadAttachment = dino->FindProperty(FName("set head attachment", EFindName::FNAME_Add));
@@ -458,8 +458,8 @@ bool HandleStryder(APrimalDinoCharacter* dino, int stryderhead, int stryderchest
 			chest->bForceDropDestruction().Set(true);
 			chest->RemoveItemFromInventory(true, false);
 
-			UClass* Class = UVictoryCore::BPLoadClass(&attachmentBP);
-			UPrimalItem* item = UPrimalItem::AddNewItem(Class, dino_inventory, true, true, 1, true, 1, false, 0, false, nullptr, 0, false, false);
+			UClass* attachment_class = UVictoryCore::BPLoadClass(&attachmentBP);
+			UPrimalItem* item = UPrimalItem::AddNewItem(attachment_class, dino_inventory, true, true, 1, true, 1, false, 0, false, nullptr, 0, false, false);
 			if (item)
 			{
 				UProperty* setChestAttachment = dino->FindProperty(FName("set chest attachment", EFindName::FNAME_Add));
@@ -492,20 +492,20 @@ void HandleGacha(APrimalDinoCharacter* dino, nlohmann::json resourceOverrides)
 		float BaseQuantity;
 	};
 
-	TArray<Gacha_ResourceStruct> X;
+	TArray<Gacha_ResourceStruct> overrides;
 	for (auto Iter = resourceOverrides.begin(); Iter != resourceOverrides.end(); ++Iter)
 	{
 		// Runs after the points were taken: skip a bad entry instead of throwing or writing a null class
-		FString tempResource(Iter.key());
-		UClass* tempClass = UVictoryCore::BPLoadClass(&tempResource);
-		if (tempClass == nullptr || !Iter.value().is_number())
+		FString resource_blueprint(Iter.key());
+		UClass* resource_class = UVictoryCore::BPLoadClass(&resource_blueprint);
+		if (resource_class == nullptr || !Iter.value().is_number())
 		{
 			Log::GetLog()->error("({} {}) Skipping GachaResources entry {}: blueprint can't be loaded or amount isn't a number",
 				__FILE__, __FUNCTION__, Iter.key());
 			continue;
 		}
 
-		X.Emplace(Gacha_ResourceStruct{ tempClass, Iter.value().get<float>() });
+		overrides.Emplace(Gacha_ResourceStruct{ resource_class, Iter.value().get<float>() });
 	}
 
 	UProperty* resourceProduction = dino->FindProperty(FName("ResourceProduction", EFindName::FNAME_Find));
@@ -519,10 +519,10 @@ void HandleGacha(APrimalDinoCharacter* dino, nlohmann::json resourceOverrides)
 				int counter = 0;
 				for (auto Iter = currentList->CreateIterator(); Iter; ++Iter)
 				{
-					if (X.IsValidIndex(counter))
+					if (overrides.IsValidIndex(counter))
 					{
-						Iter->Class = X[counter].Class;
-						Iter->BaseQuantity = X[counter].BaseQuantity;
+						Iter->Class = overrides[counter].Class;
+						Iter->BaseQuantity = overrides[counter].BaseQuantity;
 					}
 
 					counter += 1;
@@ -566,8 +566,8 @@ bool ArkShop::GiveDino(AShooterPlayerController* player_controller, int level, b
 			if (cryo.IsEmpty())
 				cryo = FString("Blueprint'/Game/Extinction/CoreBlueprints/Weapons/PrimalItem_WeaponEmptyCryopod.PrimalItem_WeaponEmptyCryopod'");
 
-			UClass* Class = UVictoryCore::BPLoadClass(&cryo);
-			UPrimalItem* item = UPrimalItem::AddNewItem(Class, nullptr, false, false, 0, false, 0, false, 0, false, nullptr, 0, false, false);
+			UClass* cryo_class = UVictoryCore::BPLoadClass(&cryo);
+			UPrimalItem* item = UPrimalItem::AddNewItem(cryo_class, nullptr, false, false, 0, false, 0, false, 0, false, nullptr, 0, false, false);
 			if (item)
 			{
 				if (ArkShop::config["General"].value("CryoLimitedTime", false) && !Modded)
@@ -580,8 +580,8 @@ bool ArkShop::GiveDino(AShooterPlayerController* player_controller, int level, b
 				if (saddleblueprint.size() > 0)
 				{
 					FString fblueprint(saddleblueprint.c_str());
-					UClass* Class = UVictoryCore::BPLoadClass(&fblueprint);
-					saddle = UPrimalItem::AddNewItem(Class, nullptr, false, false, 0, false, 0, false, 0, false, nullptr, 0, false, false);
+					UClass* saddle_class = UVictoryCore::BPLoadClass(&fblueprint);
+					saddle = UPrimalItem::AddNewItem(saddle_class, nullptr, false, false, 0, false, 0, false, 0, false, nullptr, 0, false, false);
 				}
 
 				FCustomItemData customItemData = GetDinoCustomItemData(dino, saddle, Modded);
@@ -991,8 +991,8 @@ void ArkShop::RunCommands(AShooterPlayerController* player_controller, std::vect
 		if (!was_admin && shop_command.exec_as_admin)
 			player_controller->bIsAdmin() = true;
 
-		FString result;
-		((APlayerController*)player_controller)->ConsoleCommand(&result, &shop_command.command, false);
+		FString command_output;
+		((APlayerController*)player_controller)->ConsoleCommand(&command_output, &shop_command.command, false);
 
 		if (!was_admin && shop_command.exec_as_admin)
 			player_controller->bIsAdmin() = false;

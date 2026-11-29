@@ -303,8 +303,8 @@ namespace ArkShop::Kits
 			if (!was_admin && exec_as_admin)
 				player_controller->bIsAdmin() = true;
 
-			FString result;
-			((APlayerController*)player_controller)->ConsoleCommand(&result, &fcommand, false);
+			FString command_output;
+			((APlayerController*)player_controller)->ConsoleCommand(&command_output, &fcommand, false);
 
 			if (!was_admin && exec_as_admin)
 				player_controller->bIsAdmin() = false;
@@ -671,8 +671,8 @@ namespace ArkShop::Kits
 
 			if (DBHelper::IsPlayerExists(steam_id))
 			{
-				bool result = ChangeKitAmount(kit_name, amount, steam_id);
-				if (result)
+				bool succeeded = ChangeKitAmount(kit_name, amount, steam_id);
+				if (succeeded)
 				{
 					auto playerKits = GetPlayerKitsConfig(steam_id);
 					int total_amount = playerKits.value(kit_name.ToString(), nlohmann::json::object()).value("Amount", 0);
@@ -685,7 +685,7 @@ namespace ArkShop::Kits
 						*receivedKitsText, amount, *kit_name, total_amount);
 				}
 
-				return result;
+				return succeeded;
 			}
 		}
 
@@ -699,9 +699,9 @@ namespace ArkShop::Kits
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(controller);
 
 		uint64 parsedSteamId;
-		const bool result = ChangeKitAmountCbk(*cmd, &parsedSteamId);
+		const bool succeeded = ChangeKitAmountCbk(*cmd, &parsedSteamId);
 
-		if (result)
+		if (succeeded)
 		{
 			const uint64 executorSteamId = ArkApi::IApiUtils::GetSteamIdFromController(shooter_controller);
 			if (executorSteamId != parsedSteamId)
@@ -746,8 +746,8 @@ namespace ArkShop::Kits
 	{
 		FString reply;
 
-		const bool result = ChangeKitAmountCbk(rcon_packet->Body, nullptr);
-		if (result)
+		const bool succeeded = ChangeKitAmountCbk(rcon_packet->Body, nullptr);
+		if (succeeded)
 		{
 			reply = "Successfully changed kit amount";
 		}

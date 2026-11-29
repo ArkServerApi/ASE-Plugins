@@ -16,16 +16,16 @@ namespace ArkShop
 	}
 
 	void TimedRewards::AddTask(const FString& id, uint64 steam_id, const std::function<void()>& reward_callback,
-	                           int interval)
+							   int interval)
 	{
 		const auto now = std::chrono::system_clock::now();
 		const auto next_time = now + std::chrono::minutes(interval);
 
 		const auto iter = std::find_if(online_players_.begin(), online_players_.end(),
-		                               [steam_id](const std::shared_ptr<OnlinePlayersData>& data) -> bool
-		                               {
-			                               return data->steam_id == steam_id;
-		                               });
+									   [steam_id](const std::shared_ptr<OnlinePlayersData>& data) -> bool
+									   {
+										   return data->steam_id == steam_id;
+									   });
 
 		if (iter != online_players_.end())
 		{
@@ -46,15 +46,15 @@ namespace ArkShop
 	void TimedRewards::RemovePlayer(uint64 steam_id)
 	{
 		const auto iter = std::find_if(online_players_.begin(), online_players_.end(),
-		                               [steam_id](const std::shared_ptr<OnlinePlayersData>& data) -> bool
-		                               {
-			                               return data->steam_id == steam_id;
-		                               });
+									   [steam_id](const std::shared_ptr<OnlinePlayersData>& data) -> bool
+									   {
+										   return data->steam_id == steam_id;
+									   });
 
 		if (iter != online_players_.end())
 		{
 			online_players_.erase(std::remove(online_players_.begin(), online_players_.end(), *iter),
-			                      online_players_.end());
+								  online_players_.end());
 		}
 	}
 
