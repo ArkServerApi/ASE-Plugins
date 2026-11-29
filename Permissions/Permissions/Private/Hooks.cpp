@@ -32,7 +32,10 @@ namespace Permissions::Hooks
 		const uint64 steam_id = ArkApi::IApiUtils::GetSteamIdFromController(player_controller);
 
 		if (!IsPlayerInGroup(steam_id, "Admins"))
-			database->AddPlayerToGroup(steam_id, "Admins");
+		{
+			if (const auto error = Permissions::AddPlayerToGroup(steam_id, FString("Admins")))
+				Log::GetLog()->error("({} {}) Couldn't add admin {} to Admins: {}", __FILE__, __FUNCTION__, steam_id, *error);
+		}
 
 		AShooterPlayerController_ClientNotifyAdmin_original(player_controller);
 	}

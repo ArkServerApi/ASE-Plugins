@@ -37,7 +37,6 @@ public:
 	virtual std::optional<std::string> GroupRevokePermission(const FString& group, const FString& permission) = 0;
 	virtual std::optional<std::string> AddPlayerToTimedGroup(uint64 steam_id, const FString& group, int secs, int delaySecs) = 0;
 	virtual std::optional<std::string> RemovePlayerFromTimedGroup(uint64 steam_id, const FString& group) = 0;
-	virtual void UpdatePlayerGroupCallbacks(uint64 steamId, TArray<FString> groups) = 0;
 
 	virtual bool IsTribeExists(int tribeId) = 0;
 	virtual bool AddTribe(int tribeId) = 0;
@@ -47,10 +46,87 @@ public:
 	virtual std::optional<std::string> RemoveTribeFromGroup(int tribeId, const FString& group) = 0;
 	virtual std::optional<std::string> AddTribeToTimedGroup(int tribeId, const FString& group, int secs, int delaySecs) = 0;
 	virtual std::optional<std::string> RemoveTribeFromTimedGroup(int tribeId, const FString& group) = 0;
-	virtual void UpdateTribeGroupCallbacks(int tribeId, TArray<FString> groups) = 0;
 
 	virtual void Init() = 0;
-	virtual std::unordered_map<std::string, std::string> InitGroups() = 0;
-	virtual std::unordered_map<uint64, CachedPermission> InitPlayers() = 0;
-	virtual std::unordered_map<int, CachedPermission> InitTribes() = 0;
+	// Each returns nullopt if the read failed, so a failed sync keeps the current cache instead of emptying it.
+	virtual std::optional<std::unordered_map<std::string, std::string>> InitGroups() = 0;
+	virtual std::optional<std::unordered_map<uint64, CachedPermission>> InitPlayers() = 0;
+	virtual std::optional<std::unordered_map<int, CachedPermission>> InitTribes() = 0;
+
+	// Permission-callback cache. Shared by both backends; entries are dropped on the next sync.
+	bool GetCachedPlayerCallbackGroups(uint64 steam_id, const FString& callbackName, TArray<FString>& out)
+	{
+		std::lock_guard<std::mutex> lg(playersMutex);
+		return FindCallbackGroups(permissionPlayers, steam_id, callbackName, out);
+	}
+
+	bool GetCachedTribeCallbackGroups(int tribeId, const FString& callbackName, TArray<FString>& out)
+	{
+		std::lock_guard<std::mutex> lg(tribesMutex);
+		return FindCallbackGroups(permissionTribes, tribeId, callbackName, out);
+	}
+
+	void UpdatePlayerGroupCallbacks(uint64 steam_id, const FString& callbackName, const TArray<FString>& groups)
+	{
+		std::lock_guard<std::mutex> lg(playersMutex);
+		if (auto it = permissionPlayers.find(steam_id); it != permissionPlayers.end())
+			it->second.CallbackGroups[callbackName.ToString()] = groups;
+	}
+
+	void UpdateTribeGroupCallbacks(int tribeId, const FString& callbackName, const TArray<FString>& groups)
+	{
+		std::lock_guard<std::mutex> lg(tribesMutex);
+		if (auto it = permissionTribes.find(tribeId); it != permissionTribes.end())
+			it->second.CallbackGroups[callbackName.ToString()] = groups;
+	}
+
+protected:
+	// Group names are stored inside comma-separated lists and "delay;expire;name" timed entries,
+	// so a ',' or ';' in a name would corrupt every row that references it.
+	static std::optional<std::string> ValidateGroupName(const FString& group)
+	{
+		if (group.IsEmpty())
+			return "Group name can't be empty";
+		const std::string name = group.ToString();
+		if (name.find_first_of(",;") != std::string::npos)
+			return "Group name can't contain ',' or ';'";
+		return {};
+	}
+
+	// Swaps in freshly read maps. Called with maps built outside the locks, so permission checks
+	// on the game thread never wait for a database read.
+	void ApplySync(std::optional<std::unordered_map<std::string, std::string>> groups,
+		std::optional<std::unordered_map<uint64, CachedPermission>> players,
+		std::optional<std::unordered_map<int, CachedPermission>> tribes)
+	{
+		if (groups)
+		{
+			std::lock_guard<std::mutex> lg(groupsMutex);
+			permissionGroups.swap(*groups);
+		}
+		if (players)
+		{
+			std::lock_guard<std::mutex> lg(playersMutex);
+			permissionPlayers.swap(*players);
+		}
+		if (tribes)
+		{
+			std::lock_guard<std::mutex> lg(tribesMutex);
+			permissionTribes.swap(*tribes);
+		}
+	}
+
+private:
+	template <typename Map, typename Key>
+	static bool FindCallbackGroups(Map& map, const Key& key, const FString& callbackName, TArray<FString>& out)
+	{
+		auto it = map.find(key);
+		if (it == map.end())
+			return false;
+		auto cached = it->second.CallbackGroups.find(callbackName.ToString());
+		if (cached == it->second.CallbackGroups.end())
+			return false;
+		out = cached->second;
+		return true;
+	}
 };

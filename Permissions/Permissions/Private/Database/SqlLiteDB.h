@@ -16,6 +16,10 @@ public:
 		try
 		{
 			db_.exec("PRAGMA journal_mode=WAL;");
+			// With WAL, NORMAL skips the flush to disk on every commit (it flushes at checkpoints instead).
+			// The database can't be corrupted by a crash or power loss; at worst the last few writes are lost.
+			// Group writes run on the game thread, so this keeps a slow disk from stalling the server on each one.
+			db_.exec("PRAGMA synchronous=NORMAL;");
 
 			db_.exec("create table if not exists Players ("
 				"Id integer primary key autoincrement not null,"
@@ -182,11 +186,20 @@ public:
 	{
 		TArray<uint64> members;
 
-		std::lock_guard<std::mutex> lg(playersMutex);
-		for (auto& players : permissionPlayers)
+		// Copy the ids and release the lock first: IsPlayerInGroup takes playersMutex itself,
+		// and std::mutex can't be locked twice by the same thread.
+		std::vector<uint64> steam_ids;
 		{
-			if (Permissions::IsPlayerInGroup(players.first, group))
-				members.Add(players.first);
+			std::lock_guard<std::mutex> lg(playersMutex);
+			steam_ids.reserve(permissionPlayers.size());
+			for (const auto& player : permissionPlayers)
+				steam_ids.push_back(player.first);
+		}
+
+		for (uint64 steam_id : steam_ids)
+		{
+			if (Permissions::IsPlayerInGroup(steam_id, group))
+				members.Add(steam_id);
 		}
 
 		return members;
@@ -270,6 +283,9 @@ public:
 
 	std::optional<std::string> AddGroup(const FString& group) override
 	{
+		if (auto invalid = ValidateGroupName(group))
+			return invalid;
+
 		if (IsGroupExists(group))
 			return "Group already exists";
 
@@ -433,7 +449,9 @@ public:
 					current_group->DelayUntilTime = delayUntilSecs;
 				}
 				else
-					current_group->ExpireAtTime += secs;
+					// Still active: extend by the active time only. secs counts from now and includes
+					// the delay, which doesn't apply to a group that is already running.
+					current_group->ExpireAtTime += (std::max)(secs - delaySecs, 0);
 			}
 		}
 		else
@@ -505,12 +523,6 @@ public:
 		}
 
 		return {};
-	}
-
-	void UpdatePlayerGroupCallbacks(uint64 steamId, TArray<FString> groups) override
-	{
-		std::lock_guard<std::mutex> lg(playersMutex);
-		permissionPlayers[steamId].CallbackGroups = groups;
 	}
 
 	bool IsTribeExists(int tribeId) override
@@ -696,7 +708,9 @@ public:
 					current_group->DelayUntilTime = delayUntilSecs;
 				}
 				else
-					current_group->ExpireAtTime += secs;
+					// Still active: extend by the active time only. secs counts from now and includes
+					// the delay, which doesn't apply to a group that is already running.
+					current_group->ExpireAtTime += (std::max)(secs - delaySecs, 0);
 			}
 		}
 		else
@@ -770,28 +784,13 @@ public:
 		return {};
 	}
 
-	void UpdateTribeGroupCallbacks(int tribeId, TArray<FString> groups) override
-	{
-		std::lock_guard<std::mutex> lg(tribesMutex);
-		permissionTribes[tribeId].CallbackGroups = groups;
-	}
-
 	void Init() override
 	{
-		groupsMutex.lock();
-		permissionGroups = InitGroups();
-		groupsMutex.unlock();
-
-		playersMutex.lock();
-		permissionPlayers = InitPlayers();
-		playersMutex.unlock();
-
-		tribesMutex.lock();
-		permissionTribes = InitTribes();
-		tribesMutex.unlock();
+		// Read everything without holding the cache locks, then swap. A table that failed to read keeps its current cache.
+		ApplySync(InitGroups(), InitPlayers(), InitTribes());
 	}
 
-	std::unordered_map<std::string, std::string> InitGroups() override
+	std::optional<std::unordered_map<std::string, std::string>> InitGroups() override
 	{
 		std::unordered_map<std::string, std::string> pGroups;
 
@@ -806,12 +805,13 @@ public:
 		catch (const std::exception& exception)
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			return std::nullopt;
 		}
 
 		return pGroups;
 	}
 
-	std::unordered_map<uint64, CachedPermission> InitPlayers() override
+	std::optional<std::unordered_map<uint64, CachedPermission>> InitPlayers() override
 	{
 		std::unordered_map<uint64, CachedPermission> pPlayers;
 
@@ -829,12 +829,13 @@ public:
 		catch (const std::exception& exception)
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			return std::nullopt;
 		}
 
 		return pPlayers;
 	}
 
-	std::unordered_map<int, CachedPermission> InitTribes() override
+	std::optional<std::unordered_map<int, CachedPermission>> InitTribes() override
 	{
 		std::unordered_map<int, CachedPermission> pTribes;
 
@@ -852,6 +853,7 @@ public:
 		catch (const std::exception& exception)
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			return std::nullopt;
 		}
 
 		return pTribes;
