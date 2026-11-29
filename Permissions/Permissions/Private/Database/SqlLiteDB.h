@@ -224,8 +224,8 @@ public:
 
 			FString query_groups("");
 
-			for (const FString& f : groups)
-				query_groups += f + ",";
+			for (const FString& group_name : groups)
+				query_groups += group_name + ",";
 
 			SQLite::Statement query(db_, "UPDATE Players SET Groups = ? WHERE SteamId = ?;");
 			query.bind(1, query_groups.ToString());
@@ -606,8 +606,8 @@ public:
 
 			FString query_groups("");
 
-			for (const FString& f : groups)
-				query_groups += f + ",";
+			for (const FString& group_name : groups)
+				query_groups += group_name + ",";
 
 			SQLite::Statement query(db_, "UPDATE Tribes SET Groups = ? WHERE TribeId = ?;");
 			query.bind(1, query_groups.ToString());

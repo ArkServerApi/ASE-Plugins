@@ -231,11 +231,11 @@ public:
 
 			FString query_groups("");
 
-			for (const FString& f : groups)
-				query_groups += f + ",";
+			for (const FString& group_name : groups)
+				query_groups += group_name + ",";
 
-			const bool res = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE SteamId = {};", table_players_, Esc(query_groups.ToString()), steam_id));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE SteamId = {};", table_players_, Esc(query_groups.ToString()), steam_id));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -274,8 +274,8 @@ public:
 
 		try
 		{
-			const bool res = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE SteamId = {};", table_players_, Esc(new_groups.ToString()), steam_id));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE SteamId = {};", table_players_, Esc(new_groups.ToString()), steam_id));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -304,8 +304,8 @@ public:
 
 		try
 		{
-			const bool res = db_.query(fmt::format("INSERT INTO {} (GroupName) VALUES ('{}');", table_groups_, Esc(group.ToString())));
-			if (!res)
+			const bool updated = db_.query(fmt::format("INSERT INTO {} (GroupName) VALUES ('{}');", table_groups_, Esc(group.ToString())));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -342,8 +342,8 @@ public:
 
 		try
 		{
-			const bool res = db_.query(fmt::format("DELETE FROM {} WHERE GroupName = '{}';", table_groups_, Esc(group.ToString())));
-			if (!res)
+			const bool updated = db_.query(fmt::format("DELETE FROM {} WHERE GroupName = '{}';", table_groups_, Esc(group.ToString())));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -372,8 +372,8 @@ public:
 
 		try
 		{
-			const bool res = db_.query(fmt::format("UPDATE {} SET Permissions = concat(Permissions, '{},') WHERE GroupName = '{}';", table_groups_, Esc(permission.ToString()), Esc(group.ToString())));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET Permissions = concat(Permissions, '{},') WHERE GroupName = '{}';", table_groups_, Esc(permission.ToString()), Esc(group.ToString())));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -413,8 +413,8 @@ public:
 
 		try
 		{
-			const bool res = db_.query(fmt::format("UPDATE {} SET Permissions = '{}' WHERE GroupName = '{}';", table_groups_, Esc(new_permissions.ToString()), Esc(group.ToString())));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET Permissions = '{}' WHERE GroupName = '{}';", table_groups_, Esc(new_permissions.ToString()), Esc(group.ToString())));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -495,8 +495,8 @@ public:
 		}
 		try
 		{
-			const bool res = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE SteamId = {};", table_players_, Esc(new_groups.ToString()), steam_id));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE SteamId = {};", table_players_, Esc(new_groups.ToString()), steam_id));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -540,8 +540,8 @@ public:
 
 		try
 		{
-			const bool res = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE SteamId = {};", table_players_, Esc(new_groups.ToString()), steam_id));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE SteamId = {};", table_players_, Esc(new_groups.ToString()), steam_id));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -639,11 +639,11 @@ public:
 
 			FString query_groups("");
 
-			for (const FString& f : groups)
-				query_groups += f + ",";
+			for (const FString& group_name : groups)
+				query_groups += group_name + ",";
 
-			const bool res = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(query_groups.ToString()), tribeId));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(query_groups.ToString()), tribeId));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -682,8 +682,8 @@ public:
 
 		try
 		{
-			const bool res = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(new_groups.ToString()), tribeId));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(new_groups.ToString()), tribeId));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -764,8 +764,8 @@ public:
 		}
 		try
 		{
-			const bool res = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(new_groups.ToString()), tribeId));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(new_groups.ToString()), tribeId));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -809,8 +809,8 @@ public:
 
 		try
 		{
-			const bool res = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(new_groups.ToString()), tribeId));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(new_groups.ToString()), tribeId));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}

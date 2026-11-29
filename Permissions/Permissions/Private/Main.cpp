@@ -134,20 +134,20 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = AddPlayerToGroup(*cmd);
-		if (!result.has_value())
+		auto error = AddPlayerToGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green, "Successfully added player");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void AddPlayerToGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = AddPlayerToGroup(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = AddPlayerToGroup(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully added player");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// RemovePlayerFromGroup
@@ -180,21 +180,21 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = RemovePlayerFromGroup(*cmd);
-		if (!result.has_value())
+		auto error = RemovePlayerFromGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green,
 				"Successfully removed player");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void RemovePlayerFromGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = RemovePlayerFromGroup(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = RemovePlayerFromGroup(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully removed player");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// AddPlayerToTimedGroup
@@ -237,20 +237,20 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = AddPlayerToTimedGroup(*cmd);
-		if (!result.has_value())
+		auto error = AddPlayerToTimedGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green, "Successfully added player to timed group.");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void AddPlayerToTimedGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = AddPlayerToTimedGroup(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = AddPlayerToTimedGroup(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully added player to timed group.");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// RemovePlayerFromTimedGroup
@@ -283,20 +283,20 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = RemovePlayerFromTimedGroup(*cmd);
-		if (!result.has_value())
+		auto error = RemovePlayerFromTimedGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green, "Successfully removed player from timed group.");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void RemovePlayerFromTimedGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = RemovePlayerFromTimedGroup(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = RemovePlayerFromTimedGroup(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully removed player from timed group.");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// AddTribeToGroup
@@ -329,20 +329,20 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = AddTribeToGroup(*cmd);
-		if (!result.has_value())
+		auto error = AddTribeToGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green, "Successfully added tribe");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void AddTribeToGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = AddTribeToGroup(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = AddTribeToGroup(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully added tribe");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// RemoveTribeFromGroup
@@ -375,21 +375,21 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = RemoveTribeFromGroup(*cmd);
-		if (!result.has_value())
+		auto error = RemoveTribeFromGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green,
 				"Successfully removed tribe");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void RemoveTribeFromGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = RemoveTribeFromGroup(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = RemoveTribeFromGroup(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully removed tribe");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// AddTribeToTimedGroup
@@ -432,20 +432,20 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = AddTribeToTimedGroup(*cmd);
-		if (!result.has_value())
+		auto error = AddTribeToTimedGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green, "Successfully added tribe to timed group.");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void AddTribeToTimedGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = AddTribeToTimedGroup(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = AddTribeToTimedGroup(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully added tribe to timed group.");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// RemoveTribeFromTimedGroup
@@ -478,20 +478,20 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = RemoveTribeFromTimedGroup(*cmd);
-		if (!result.has_value())
+		auto error = RemoveTribeFromTimedGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green, "Successfully removed tribe from timed group.");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void RemoveTribeFromTimedGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = RemoveTribeFromTimedGroup(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = RemoveTribeFromTimedGroup(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully removed tribe from timed group.");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// AddGroup
@@ -512,20 +512,20 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = AddGroupCommand(*cmd);
-		if (!result.has_value())
+		auto error = AddGroupCommand(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green, "Successfully added group");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void AddGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = AddGroupCommand(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = AddGroupCommand(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully added group");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// RemoveGroup
@@ -546,21 +546,21 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = RemoveGroupCommand(*cmd);
-		if (!result.has_value())
+		auto error = RemoveGroupCommand(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().
 			SendServerMessage(shooter_controller, FColorList::Green, "Successfully removed group");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void RemoveGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = RemoveGroupCommand(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = RemoveGroupCommand(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully removed group");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// GroupGrantPermission
@@ -582,21 +582,21 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = GroupGrantPermission(*cmd);
-		if (!result.has_value())
+		auto error = GroupGrantPermission(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green,
 				"Successfully granted permission");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void GroupGrantPermissionRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = GroupGrantPermission(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = GroupGrantPermission(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully granted permission");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// GroupRevokePermission
@@ -618,21 +618,21 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = GroupRevokePermission(*cmd);
-		if (!result.has_value())
+		auto error = GroupRevokePermission(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green,
 				"Successfully revoked permission");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void GroupRevokePermissionRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = GroupRevokePermission(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = GroupRevokePermission(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully revoked permission");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// PlayerGroups

@@ -85,15 +85,15 @@ namespace Permissions
 				auto tribeGroups = GetTribeGroups(tribeId);
 				for (auto tribeGroup : tribeGroups)
 				{
-					if (!groups.Contains(tribeGroup)) 
+					if (!groups.Contains(tribeGroup))
 					{
 						groups.Add(tribeGroup);
 					}
 				}
 				auto defaultTribeGroups = GetTribeDefaultGroups(tribeData);
-				for (auto tribeGroup : defaultTribeGroups) 
+				for (auto tribeGroup : defaultTribeGroups)
 				{
-					if (!groups.Contains(tribeGroup)) 
+					if (!groups.Contains(tribeGroup))
 					{
 						groups.Add(tribeGroup);
 					}
