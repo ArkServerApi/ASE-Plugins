@@ -251,7 +251,7 @@ namespace ArkShop::Kits
 		auto items_map = kit_entry.value("Items", nlohmann::json::array());
 		for (const auto& item : items_map)
 		{
-			const float quality = item.value("Quality", 0);
+			const float quality = item.value("Quality", 0.f);   // a 0 (int) default would truncate e.g. 2.5 to 2
 			const bool force_blueprint = item.value("ForceBlueprint", false);
 			const int amount = item.value("Amount", 1);
 			std::string blueprint = item.value("Blueprint", "");

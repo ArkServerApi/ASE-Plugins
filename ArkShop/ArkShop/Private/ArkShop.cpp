@@ -137,12 +137,12 @@ void ArkShop::ApplyItemStats(TArray<UPrimalItem*> items, int armor, int durabili
 					float newStat = 0.f;
 					bool percent = itemstat->bDisplayAsPercent()();
 
-					newStat = getStatValue(armor, itemstat->InitialValueConstantField(), itemstat->RandomizerRangeMultiplierField(), itemstat->StateModifierScaleField(), percent);
+					newStat = getStatValue(static_cast<float>(armor), itemstat->InitialValueConstantField(), itemstat->RandomizerRangeMultiplierField(), itemstat->StateModifierScaleField(), percent);
 
 					if (newStat >= 65536.f)
 						newStat = 65535;
 
-					item->ItemStatValuesField()()[EPrimalItemStat::Armor] = newStat;
+					item->ItemStatValuesField()()[EPrimalItemStat::Armor] = static_cast<unsigned short>(newStat);
 					updated = true;
 				}
 
@@ -160,12 +160,12 @@ void ArkShop::ApplyItemStats(TArray<UPrimalItem*> items, int armor, int durabili
 					float newStat = 0.f;
 					bool percent = itemstat->bDisplayAsPercent()();
 
-					newStat = getStatValue(durability, itemstat->InitialValueConstantField(), itemstat->RandomizerRangeMultiplierField(), itemstat->StateModifierScaleField(), percent) + 1;
+					newStat = getStatValue(static_cast<float>(durability), itemstat->InitialValueConstantField(), itemstat->RandomizerRangeMultiplierField(), itemstat->StateModifierScaleField(), percent) + 1;
 
 					if (newStat >= 65536.f)
 						newStat = 65535;
 
-					item->ItemStatValuesField()()[EPrimalItemStat::MaxDurability] = newStat;
+					item->ItemStatValuesField()()[EPrimalItemStat::MaxDurability] = static_cast<unsigned short>(newStat);
 					item->ItemDurabilityField() = item->GetItemStatModifier(EPrimalItemStat::MaxDurability);
 					updated = true;
 				}
@@ -184,12 +184,12 @@ void ArkShop::ApplyItemStats(TArray<UPrimalItem*> items, int armor, int durabili
 					float newStat = 0.f;
 					bool percent = itemstat->bDisplayAsPercent()();
 
-					newStat = getStatValue(damage, itemstat->InitialValueConstantField(), itemstat->RandomizerRangeMultiplierField(), itemstat->StateModifierScaleField(), percent);
+					newStat = getStatValue(static_cast<float>(damage), itemstat->InitialValueConstantField(), itemstat->RandomizerRangeMultiplierField(), itemstat->StateModifierScaleField(), percent);
 
 					if (newStat >= 65536.f)
 						newStat = 65535;
 
-					item->SetItemStatValues(EPrimalItemStat::WeaponDamagePercent, newStat);
+					item->SetItemStatValues(EPrimalItemStat::WeaponDamagePercent, static_cast<int>(newStat));
 					updated = true;
 				}
 
@@ -574,7 +574,7 @@ bool ArkShop::GiveDino(AShooterPlayerController* player_controller, int level, b
 					item->AddItemDurability((item->ItemDurabilityField() - 3600) * -1);
 
 				if (Modded)
-					item->ItemDurabilityField() = 0.001;
+					item->ItemDurabilityField() = 0.001f;
 
 				UPrimalItem* saddle = nullptr;
 				if (saddleblueprint.size() > 0)

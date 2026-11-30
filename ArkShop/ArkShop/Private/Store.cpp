@@ -229,7 +229,7 @@ namespace ArkShop::Store
 		bool success = false;
 
 		const int price = item_entry.value("Price", 0);
-		const float amount = item_entry.value("Amount", 1);
+		const float amount = item_entry.value("Amount", 1.f);   // an int default would truncate fractional amounts
 		const bool give_to_dino = item_entry.value("GiveToDino", false);
 
 		if (!give_to_dino && ArkApi::IApiUtils::IsRidingDino(player_controller))

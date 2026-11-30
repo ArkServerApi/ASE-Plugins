@@ -1,6 +1,10 @@
 #pragma once
 
+// The bundled mysql++11 wrapper passes size_t lengths to the C API's unsigned long parameters.
+#pragma warning(push)
+#pragma warning(disable: 4267)
 #include <mysql++11.h>
+#pragma warning(pop)
 
 #include <chrono>
 
@@ -351,7 +355,7 @@ private:
 		}
 		catch (const std::exception& error)
 		{
-			Log::GetLog()->critical("({} {}) Failed to update Kits Column!", __FILE__, __FUNCTION__);
+			Log::GetLog()->critical("({} {}) Failed to update Kits Column: {}", __FILE__, __FUNCTION__, error.what());
 		}
 
 		try
@@ -360,7 +364,7 @@ private:
 		}
 		catch (const std::exception& error)
 		{
-			Log::GetLog()->critical("({} {}) Failed to update SteamId Column!", __FILE__, __FUNCTION__);
+			Log::GetLog()->critical("({} {}) Failed to update SteamId Column: {}", __FILE__, __FUNCTION__, error.what());
 		}
 	}
 };
