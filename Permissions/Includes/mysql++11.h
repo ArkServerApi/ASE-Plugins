@@ -587,6 +587,17 @@ namespace daotk {
 				if (!options.init_command.empty()) mysql_options(my_conn, MYSQL_INIT_COMMAND, options.init_command.c_str());
 				if (options.timeout > 0) mysql_options(my_conn, MYSQL_OPT_CONNECT_TIMEOUT, (char*)&options.timeout);
 
+				// Match the previous client's preferred TLS mode on initial connect and reconnect.
+				// Connector/C 3.4 defaults to certificate verification, which also requires TLS.
+				const my_bool use_tls = 1;
+				const my_bool verify_certificate = 0;
+				if (mysql_optionsv(my_conn, MYSQL_OPT_SSL_ENFORCE, &use_tls) != 0 ||
+					mysql_optionsv(my_conn, MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &verify_certificate) != 0) {
+					mysql_close(my_conn);
+					my_conn = nullptr;
+					return false;
+				}
+
 				if (nullptr == mysql_real_connect(my_conn, options.server.c_str(), options.username.c_str(), options.password.c_str(), options.dbname.c_str(), options.port, NULL, 0)) {
 					mysql_close(my_conn);
 					my_conn = nullptr;
