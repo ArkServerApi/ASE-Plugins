@@ -869,7 +869,7 @@ public:
 			}
 			catch (const std::exception& exception)
 			{
-				Log::GetLog()->critical("({} {}) Failed to update Permissions players table!", __FILE__, __FUNCTION__);
+				Log::GetLog()->critical("({} {}) Failed to update Permissions players table: {}", __FILE__, __FUNCTION__, exception.what());
 			}
 		}
 	}
