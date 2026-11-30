@@ -9,3 +9,5 @@
   [Connector/C 3.4.11 source](https://github.com/mariadb-corporation/mariadb-connector-c/tree/v3.4.11).
 - zlib 1.3.2 is linked for Connector/C. Its license is in `Libs/LICENSE-zlib.txt`.
   [zlib 1.3.2 source](https://github.com/madler/zlib/tree/v1.3.2).
+- SQLiteCpp 3.3.3 (MIT) is compiled from `Includes/SQLiteCpp` and `Permissions/Private/SQLiteCpp`. Its license is in
+  `Includes/SQLiteCpp/LICENSE-SQLiteCpp.txt`. [SQLiteCpp 3.3.3 source](https://github.com/SRombauts/SQLiteCpp/tree/3.3.3).
