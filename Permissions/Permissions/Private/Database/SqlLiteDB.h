@@ -16,10 +16,8 @@ public:
 		try
 		{
 			db_.exec("PRAGMA journal_mode=WAL;");
-			// With WAL, NORMAL skips the flush to disk on every commit (it flushes at checkpoints instead).
-			// The database can't be corrupted by a crash or power loss; at worst the last few writes are lost.
-			// Group writes run on the game thread, so this keeps a slow disk from stalling the server on each one.
-			db_.exec("PRAGMA synchronous=NORMAL;");
+			// Flush permission changes on commit so they survive a system crash in WAL mode.
+			db_.exec("PRAGMA synchronous=FULL;");
 
 			db_.exec("create table if not exists Players ("
 				"Id integer primary key autoincrement not null,"
@@ -91,6 +89,7 @@ public:
 
 	bool AddPlayer(uint64 steam_id) override
 	{
+		const LocalWrite write(*this);
 		try
 		{
 			SQLite::Statement query(db_, "INSERT INTO Players (SteamId, Groups) VALUES (?, ?);");
@@ -207,6 +206,7 @@ public:
 
 	std::optional<std::string> AddPlayerToGroup(uint64 steam_id, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id))
 			AddPlayer(steam_id);
 
@@ -246,6 +246,7 @@ public:
 
 	std::optional<std::string> RemovePlayerFromGroup(uint64 steam_id, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id) || !IsGroupExists(group))
 			return "Player or group does not exist";
 
@@ -283,6 +284,7 @@ public:
 
 	std::optional<std::string> AddGroup(const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (auto invalid = ValidateGroupName(group))
 			return invalid;
 
@@ -309,6 +311,7 @@ public:
 
 	std::optional<std::string> RemoveGroup(const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsGroupExists(group))
 			return "Group does not exist";
 
@@ -340,6 +343,7 @@ public:
 
 	std::optional<std::string> GroupGrantPermission(const FString& group, const FString& permission) override
 	{
+		const LocalWrite write(*this);
 		if (!IsGroupExists(group))
 			return "Group does not exist";
 
@@ -369,6 +373,7 @@ public:
 
 	std::optional<std::string> GroupRevokePermission(const FString& group, const FString& permission) override
 	{
+		const LocalWrite write(*this);
 		if (!IsGroupExists(group))
 			return "Group does not exist";
 
@@ -406,6 +411,7 @@ public:
 
 	std::optional<std::string> AddPlayerToTimedGroup(uint64 steam_id, const FString& group, int secs, int delaySecs) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id))
 			AddPlayer(steam_id);
 
@@ -486,6 +492,7 @@ public:
 
 	std::optional<std::string> RemovePlayerFromTimedGroup(uint64 steam_id, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id) || !IsGroupExists(group))
 			return "Player or group does not exist";
 
@@ -540,6 +547,7 @@ public:
 
 	bool AddTribe(int tribeId) override
 	{
+		const LocalWrite write(*this);
 		try
 		{
 			SQLite::Statement query(db_, "INSERT INTO Tribes (TribeId) VALUES (?);");
@@ -589,6 +597,7 @@ public:
 
 	std::optional<std::string> AddTribeToGroup(int tribeId, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId))
 			AddTribe(tribeId);
 
@@ -628,6 +637,7 @@ public:
 
 	std::optional<std::string> RemoveTribeFromGroup(int tribeId, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId) || !IsGroupExists(group))
 			return "Tribe or group does not exist";
 
@@ -665,6 +675,7 @@ public:
 
 	std::optional<std::string> AddTribeToTimedGroup(int tribeId, const FString& group, int secs, int delaySecs) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId))
 			AddTribe(tribeId);
 
@@ -745,6 +756,7 @@ public:
 
 	std::optional<std::string> RemoveTribeFromTimedGroup(int tribeId, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId) || !IsGroupExists(group))
 			return "Tribe or group does not exist";
 
@@ -784,10 +796,10 @@ public:
 		return {};
 	}
 
-	void Init() override
+	bool Init() override
 	{
 		// Read everything without holding the cache locks, then swap. A table that failed to read keeps its current cache.
-		ApplySync(InitGroups(), InitPlayers(), InitTribes());
+		return ReadAndApplySync();
 	}
 
 	std::optional<std::unordered_map<std::string, std::string>> InitGroups() override

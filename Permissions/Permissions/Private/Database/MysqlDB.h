@@ -108,6 +108,7 @@ public:
 
 	bool AddPlayer(uint64 steam_id) override
 	{
+		const LocalWrite write(*this);
 		try
 		{
 			if (db_.query(fmt::format("INSERT INTO {} (SteamId, PermissionGroups) VALUES ({}, '{}');", table_players_, steam_id, "Default,")))
@@ -216,6 +217,7 @@ public:
 
 	std::optional<std::string> AddPlayerToGroup(uint64 steam_id, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id))
 			AddPlayer(steam_id);
 
@@ -258,6 +260,7 @@ public:
 
 	std::optional<std::string> RemovePlayerFromGroup(uint64 steam_id, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id) || !IsGroupExists(group))
 			return "Player or group does not exist";
 
@@ -298,6 +301,7 @@ public:
 
 	std::optional<std::string> AddGroup(const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (auto invalid = ValidateGroupName(group))
 			return invalid;
 
@@ -328,6 +332,7 @@ public:
 
 	std::optional<std::string> RemoveGroup(const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsGroupExists(group))
 			return "Group does not exist";
 
@@ -366,6 +371,7 @@ public:
 
 	std::optional<std::string> GroupGrantPermission(const FString& group, const FString& permission) override
 	{
+		const LocalWrite write(*this);
 		if (!IsGroupExists(group))
 			return "Group does not exist";
 
@@ -397,6 +403,7 @@ public:
 
 	std::optional<std::string> GroupRevokePermission(const FString& group, const FString& permission) override
 	{
+		const LocalWrite write(*this);
 		if (!IsGroupExists(group))
 			return "Group does not exist";
 
@@ -437,6 +444,7 @@ public:
 
 	std::optional<std::string> AddPlayerToTimedGroup(uint64 steam_id, const FString& group, int secs, int delaySecs) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id))
 			AddPlayer(steam_id);
 
@@ -519,6 +527,7 @@ public:
 
 	std::optional<std::string> RemovePlayerFromTimedGroup(uint64 steam_id, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id) || !IsGroupExists(group))
 			return "Player or group does not exist";
 
@@ -577,6 +586,7 @@ public:
 
 	bool AddTribe(int tribeId) override
 	{
+		const LocalWrite write(*this);
 		try
 		{
 			if (db_.query(fmt::format("INSERT INTO {} (TribeId) VALUES ({});", table_tribes_, tribeId)))
@@ -624,6 +634,7 @@ public:
 
 	std::optional<std::string> AddTribeToGroup(int tribeId, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId))
 			AddTribe(tribeId);
 
@@ -666,6 +677,7 @@ public:
 
 	std::optional<std::string> RemoveTribeFromGroup(int tribeId, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId) || !IsGroupExists(group))
 			return "Tribe or group does not exist";
 
@@ -706,6 +718,7 @@ public:
 
 	std::optional<std::string> AddTribeToTimedGroup(int tribeId, const FString& group, int secs, int delaySecs) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId))
 			AddTribe(tribeId);
 
@@ -788,6 +801,7 @@ public:
 
 	std::optional<std::string> RemoveTribeFromTimedGroup(int tribeId, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId) || !IsGroupExists(group))
 			return "Tribe or group does not exist";
 
@@ -831,7 +845,7 @@ public:
 		return {};
 	}
 
-	void Init() override
+	bool Init() override
 	{
 		// Sync reads use their own connection. Init runs on the thread pool while the game thread writes through
 		// db_, and a MySQL connection can't be shared between threads: daotk only locks around sending the query,
@@ -843,11 +857,11 @@ public:
 			if (!sync_db_open_)
 			{
 				Log::GetLog()->error("({} {}) Couldn't open the sync connection, keeping the current cache", __FILE__, __FUNCTION__);
-				return;
+				return true;
 			}
 		}
 
-		ApplySync(InitGroups(), InitPlayers(), InitTribes());
+		return ReadAndApplySync();
 	}
 
 	std::optional<std::unordered_map<std::string, std::string>> InitGroups() override
