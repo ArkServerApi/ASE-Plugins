@@ -985,6 +985,26 @@ namespace Permissions
 		}
 	}
 
+	bool UseMySqlBackend(const nlohmann::json& settings)
+	{
+		const auto use_mysql = settings.find("UseMysql");
+		if (use_mysql != settings.end() && !use_mysql->is_boolean())
+			throw std::runtime_error("config.json: UseMysql must be true or false");
+
+		const auto legacy = settings.find("Database");
+		if (legacy == settings.end())
+			return use_mysql != settings.end() && use_mysql->get<bool>();
+
+		if (*legacy != "mysql" && *legacy != "sqlite")
+			throw std::runtime_error("config.json: Database must be \"mysql\" or \"sqlite\"");
+
+		const bool legacy_mysql = *legacy == "mysql";
+		if (use_mysql != settings.end() && use_mysql->get<bool>() != legacy_mysql)
+			throw std::runtime_error("config.json: UseMysql and Database disagree; remove the legacy Database setting");
+
+		return legacy_mysql;
+	}
+
 	void Load()
 	{
 		Log::Get().Init("Permission");
@@ -996,11 +1016,7 @@ namespace Permissions
 		if (SyncFrequency < 20)
 			SyncFrequency = 20;
 
-		const auto backend = config.value("Database", "sqlite");
-		if (backend != "mysql" && backend != "sqlite")
-			throw std::runtime_error("config.json: Database must be \"mysql\" or \"sqlite\"");
-
-		if (backend == "mysql")
+		if (UseMySqlBackend(config))
 		{
 			database = std::make_unique<MySql>(
 				config.value("MysqlHost", ""),
