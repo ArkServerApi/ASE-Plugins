@@ -8,6 +8,7 @@
 
 #include "Main.h"
 
+#include <atomic>
 #include <fstream>
 
 #ifdef PERMISSIONS_ARK
@@ -25,17 +26,31 @@
 #pragma comment(lib, "AtlasApi.lib")
 #endif
 
-// Manage all async calls
-thread_pool pool;
-
+// Runs the background database sync. Created at the end of Load(), not as a global: its threads
+// can't start while the loader lock is held, so a pool built during DLL load and torn down by a
+// failed load would wait on them forever.
+std::unique_ptr<thread_pool> pool;
 namespace Permissions
 {
 	nlohmann::json config;
 	time_t lastDatabaseSyncTime = time(0);
 	int SyncFrequency = 60;
+	// Converts an hours argument ("1.5") to whole seconds. Throws std::out_of_range for negative values
+	// or anything over ten years, so the callers' catch reports it as a parsing error.
+	long HoursToSeconds(const FString& hours_str)
+	{
+		const double hours = std::stod(*hours_str);
+		if (!(hours >= 0.0) || hours > 87600.0)
+			throw std::out_of_range("hours must be between 0 and 87600");
+		return static_cast<long>(hours * 3600.0);
+	}
+
 
 	FTribeData* GetTribeData(AShooterPlayerController* playerController)
 	{
+		if (!playerController)
+			return nullptr;
+
 		FTribeData* result = nullptr;
 		auto playerState = reinterpret_cast<AShooterPlayerState*>(playerController->PlayerStateField());
 		if (playerState)
@@ -119,20 +134,20 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = AddPlayerToGroup(*cmd);
-		if (!result.has_value())
+		auto error = AddPlayerToGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green, "Successfully added player");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void AddPlayerToGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = AddPlayerToGroup(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = AddPlayerToGroup(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully added player");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// RemovePlayerFromGroup
@@ -165,21 +180,21 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = RemovePlayerFromGroup(*cmd);
-		if (!result.has_value())
+		auto error = RemovePlayerFromGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green,
 				"Successfully removed player");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void RemovePlayerFromGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = RemovePlayerFromGroup(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = RemovePlayerFromGroup(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully removed player");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// AddPlayerToTimedGroup
@@ -189,7 +204,7 @@ namespace Permissions
 		cmd.ParseIntoArray(parsed, L" ", true);
 
 		if (!parsed.IsValidIndex(3))
-			return "Wrong syntax, Should be AddPlayerToTimedGroup steamId hours delayHours";
+			return "Wrong syntax, Should be Permissions.AddTimed <steam_id> <group> <hours> [delayHours]";
 
 		long secs = 0;
 		long delaySecs = 0;
@@ -200,9 +215,9 @@ namespace Permissions
 		try
 		{
 			steam_id = std::stoull(*parsed[1]);
-			secs = std::stof(*parsed[3]) * 3600;
+			secs = HoursToSeconds(*parsed[3]);
 			if (parsed.IsValidIndex(4)) {
-				delaySecs = std::stof(*parsed[4]) * 3600;
+				delaySecs = HoursToSeconds(*parsed[4]);
 				secs += delaySecs;
 			}
 		}
@@ -212,7 +227,7 @@ namespace Permissions
 			return "Parsing error";
 		}
 		if (secs < 0 || delaySecs < 0) {
-			return "Wrong syntax, Should be AddPlayerToTimedGroup steamId hours delayHours";
+			return "Wrong syntax, Should be Permissions.AddTimed <steam_id> <group> <hours> [delayHours]";
 		}
 
 		return AddPlayerToTimedGroup(steam_id, group, secs, delaySecs);
@@ -222,20 +237,20 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = AddPlayerToTimedGroup(*cmd);
-		if (!result.has_value())
+		auto error = AddPlayerToTimedGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green, "Successfully added player to timed group.");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void AddPlayerToTimedGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = AddPlayerToTimedGroup(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = AddPlayerToTimedGroup(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully added player to timed group.");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// RemovePlayerFromTimedGroup
@@ -268,20 +283,20 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = RemovePlayerFromTimedGroup(*cmd);
-		if (!result.has_value())
+		auto error = RemovePlayerFromTimedGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green, "Successfully removed player from timed group.");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void RemovePlayerFromTimedGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = RemovePlayerFromTimedGroup(rcon_packet->Body);
-		if (!result.has_value())
-			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully aremoved player from timed group.");
+		auto error = RemovePlayerFromTimedGroup(rcon_packet->Body);
+		if (!error.has_value())
+			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully removed player from timed group.");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// AddTribeToGroup
@@ -299,7 +314,7 @@ namespace Permissions
 
 		try
 		{
-			tribe_id = std::stoull(*parsed[1]);
+			tribe_id = std::stoi(*parsed[1]);
 		}
 		catch (const std::exception& exception)
 		{
@@ -314,20 +329,20 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = AddTribeToGroup(*cmd);
-		if (!result.has_value())
+		auto error = AddTribeToGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green, "Successfully added tribe");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void AddTribeToGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = AddTribeToGroup(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = AddTribeToGroup(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully added tribe");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// RemoveTribeFromGroup
@@ -345,7 +360,7 @@ namespace Permissions
 
 		try
 		{
-			tribe_id = std::stoull(*parsed[1]);
+			tribe_id = std::stoi(*parsed[1]);
 		}
 		catch (const std::exception& exception)
 		{
@@ -360,21 +375,21 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = RemoveTribeFromGroup(*cmd);
-		if (!result.has_value())
+		auto error = RemoveTribeFromGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green,
 				"Successfully removed tribe");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void RemoveTribeFromGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = RemoveTribeFromGroup(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = RemoveTribeFromGroup(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully removed tribe");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// AddTribeToTimedGroup
@@ -384,7 +399,7 @@ namespace Permissions
 		cmd.ParseIntoArray(parsed, L" ", true);
 
 		if (!parsed.IsValidIndex(3))
-			return "Wrong syntax, Should be AddTribeToTimedGroup tribeId hours delayHours";
+			return "Wrong syntax, Should be Permissions.AddTribeTimed <tribeId> <group> <hours> [delayHours]";
 
 		long secs = 0;
 		long delaySecs = 0;
@@ -394,10 +409,10 @@ namespace Permissions
 
 		try
 		{
-			tribe_id = std::stoull(*parsed[1]);
-			secs = std::stof(*parsed[3]) * 3600;
+			tribe_id = std::stoi(*parsed[1]);
+			secs = HoursToSeconds(*parsed[3]);
 			if (parsed.IsValidIndex(4)) {
-				delaySecs = std::stof(*parsed[4]) * 3600;
+				delaySecs = HoursToSeconds(*parsed[4]);
 				secs += delaySecs;
 			}
 		}
@@ -407,7 +422,7 @@ namespace Permissions
 			return "Parsing error";
 		}
 		if (secs < 0 || delaySecs < 0) {
-			return "Wrong syntax, Should be AddTribeToTimedGroup tribeId hours delayHours";
+			return "Wrong syntax, Should be Permissions.AddTribeTimed <tribeId> <group> <hours> [delayHours]";
 		}
 
 		return AddTribeToTimedGroup(tribe_id, group, secs, delaySecs);
@@ -417,20 +432,20 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = AddTribeToTimedGroup(*cmd);
-		if (!result.has_value())
+		auto error = AddTribeToTimedGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green, "Successfully added tribe to timed group.");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void AddTribeToTimedGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = AddTribeToTimedGroup(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = AddTribeToTimedGroup(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully added tribe to timed group.");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// RemoveTribeFromTimedGroup
@@ -448,7 +463,7 @@ namespace Permissions
 
 		try
 		{
-			tribe_id = std::stoull(*parsed[1]);
+			tribe_id = std::stoi(*parsed[1]);
 		}
 		catch (const std::exception& exception)
 		{
@@ -463,20 +478,20 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = RemoveTribeFromTimedGroup(*cmd);
-		if (!result.has_value())
+		auto error = RemoveTribeFromTimedGroup(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green, "Successfully removed tribe from timed group.");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void RemoveTribeFromTimedGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = RemoveTribeFromTimedGroup(rcon_packet->Body);
-		if (!result.has_value())
-			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully aremoved tribe from timed group.");
+		auto error = RemoveTribeFromTimedGroup(rcon_packet->Body);
+		if (!error.has_value())
+			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully removed tribe from timed group.");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// AddGroup
@@ -497,20 +512,20 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = AddGroupCommand(*cmd);
-		if (!result.has_value())
+		auto error = AddGroupCommand(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green, "Successfully added group");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void AddGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = AddGroupCommand(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = AddGroupCommand(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully added group");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// RemoveGroup
@@ -531,21 +546,21 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = RemoveGroupCommand(*cmd);
-		if (!result.has_value())
+		auto error = RemoveGroupCommand(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().
 			SendServerMessage(shooter_controller, FColorList::Green, "Successfully removed group");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void RemoveGroupRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = RemoveGroupCommand(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = RemoveGroupCommand(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully removed group");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// GroupGrantPermission
@@ -567,21 +582,21 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = GroupGrantPermission(*cmd);
-		if (!result.has_value())
+		auto error = GroupGrantPermission(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green,
 				"Successfully granted permission");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void GroupGrantPermissionRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = GroupGrantPermission(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = GroupGrantPermission(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully granted permission");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// GroupRevokePermission
@@ -603,54 +618,54 @@ namespace Permissions
 	{
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(player_controller);
 
-		auto result = GroupRevokePermission(*cmd);
-		if (!result.has_value())
+		auto error = GroupRevokePermission(*cmd);
+		if (!error.has_value())
 			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Green,
 				"Successfully revoked permission");
 		else
-			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, result.value().c_str());
+			ArkApi::GetApiUtils().SendServerMessage(shooter_controller, FColorList::Red, error.value().c_str());
 	}
 
 	void GroupRevokePermissionRcon(RCONClientConnection* rcon_connection, RCONPacket* rcon_packet, UWorld*)
 	{
-		auto result = GroupRevokePermission(rcon_packet->Body);
-		if (!result.has_value())
+		auto error = GroupRevokePermission(rcon_packet->Body);
+		if (!error.has_value())
 			SendRconReply(rcon_connection, rcon_packet->Id, "Successfully revoked permission");
 		else
-			SendRconReply(rcon_connection, rcon_packet->Id, result.value().c_str());
+			SendRconReply(rcon_connection, rcon_packet->Id, error.value().c_str());
 	}
 
 	// PlayerGroups
-	std::string getTimeLeft(int secs, int intervalsToShow) {
-		int days, hours, mins;
+	std::string getTimeLeft(long long secs, int intervalsToShow) {
+		long long days, hours, mins;
 		std::string timeLeft = "";
-		int secsLeft = secs;
+		long long secsLeft = secs;
 		int shown = 0;
 		if (secsLeft > 0) {
 			days = secsLeft / 86400;
 			if (days > 0 && intervalsToShow > shown) {
 				if (timeLeft.size() > 0) timeLeft += ", ";
-				timeLeft += fmt::format("{} Day{}", (int)days, (days >= 1 ? "s" : ""));
+				timeLeft += fmt::format("{} Day{}", days, (days > 1 ? "s" : ""));
 				secsLeft -= days * 86400;
 				shown++;
 			}
 			hours = secsLeft / 3600;
 			if (hours > 0 && intervalsToShow > shown) {
 				if (timeLeft.size() > 0) timeLeft += ", ";
-				timeLeft += fmt::format("{} Hr{}", (int)hours, (hours >= 1 ? "s" : ""));
+				timeLeft += fmt::format("{} Hr{}", hours, (hours > 1 ? "s" : ""));
 				secsLeft -= hours * 3600;
 				shown++;
 			}
 			mins = secsLeft / 60;
 			if (mins > 0 && intervalsToShow > shown) {
 				if (timeLeft.size() > 0) timeLeft += ", ";
-				timeLeft += fmt::format("{} Min{}", (int)mins, (mins >= 1 ? "s" : ""));
+				timeLeft += fmt::format("{} Min{}", mins, (mins > 1 ? "s" : ""));
 				secsLeft -= mins * 60;
 				shown++;
 			}
 			if (secsLeft > 0 && intervalsToShow > shown) {
 				if (timeLeft.size() > 0) timeLeft += ", ";
-				timeLeft += fmt::format("{} Sec{}", (int)secsLeft, (secsLeft >= 1 ? "s" : ""));
+				timeLeft += fmt::format("{} Sec{}", secsLeft, (secsLeft > 1 ? "s" : ""));
 				shown++;
 			}
 		}
@@ -726,29 +741,23 @@ namespace Permissions
 			}
 		}
 
-		auto world = ArkApi::GetApiUtils().GetWorld();
-		if (world) {
-			const auto& player_controllers = world->PlayerControllerListField();
-			for (TWeakObjectPtr<APlayerController> player_controller : player_controllers)
+		// Add the tribe groups of this player's own tribe (only known while they're online).
+		AShooterPlayerController* shooter_pc = ArkApi::GetApiUtils().FindPlayerFromSteamId(steam_id);
+		if (FTribeData* tribeData = Permissions::GetTribeData(shooter_pc))
+		{
+			const auto tribeId = tribeData->TribeIDField();
+			if (tribeId > 0)
 			{
-				AShooterPlayerController* shooter_pc = static_cast<AShooterPlayerController*>(player_controller.Get());
-
-				auto tribeData = Permissions::GetTribeData(shooter_pc);
-				if (tribeData) {
-					auto tribeId = tribeData->TribeIDField();
-					if (tribeId > 0) {
-						auto defaultTribeGroups = GetTribeDefaultGroups(tribeData);
-						FString defaults = "";
-						for (auto tribeGroup : defaultTribeGroups) {
-							if (defaults.Len() > 0) defaults += ", ";
-							defaults += tribeGroup;
-						}
-						FString tribeStr = GetTribeGroupsStr(defaults, tribeId, forChat);
-						if (groups_str.Len() > 0 && tribeStr.Len() > 0)
-							groups_str += "\n";
-						groups_str += tribeStr;
-					}
+				FString defaults = "";
+				for (const auto& tribeGroup : GetTribeDefaultGroups(tribeData))
+				{
+					if (defaults.Len() > 0) defaults += ", ";
+					defaults += tribeGroup;
 				}
+				FString tribeStr = GetTribeGroupsStr(defaults, tribeId, forChat);
+				if (groups_str.Len() > 0 && tribeStr.Len() > 0)
+					groups_str += "\n";
+				groups_str += tribeStr;
 			}
 		}
 
@@ -805,7 +814,7 @@ namespace Permissions
 
 		try
 		{
-			tribe_id = std::stoull(*parsed[1]);
+			tribe_id = std::stoi(*parsed[1]);
 		}
 		catch (const std::exception& exception)
 		{
@@ -918,50 +927,96 @@ namespace Permissions
 		ArkApi::GetApiUtils().SendChatMessage(player_controller, L"Permissions", *groups_str);
 	}
 
+	std::atomic<bool> syncInProgress{ false };
+	std::atomic<bool> syncRetryPending{ false };
+
 	void DatabaseSync()
 	{
-		if (difftime(time(0), lastDatabaseSyncTime) >= SyncFrequency)
-		{
-			pool.push_task(
-				[]() { database->Init(); }
-			);
+		if (!pool || (!syncRetryPending && difftime(time(0), lastDatabaseSyncTime) < SyncFrequency))
+			return;
 
-			lastDatabaseSyncTime = time(0);
+		bool expected = false;
+		if (!syncInProgress.compare_exchange_strong(expected, true))
+			return;
+
+		lastDatabaseSyncTime = time(0);
+		syncRetryPending = false;
+		pool->push_task([]()
+		{
+			try
+			{
+				syncRetryPending = !database->Init();
+			}
+			catch (const std::exception& error)
+			{
+				Log::GetLog()->error("Permissions database sync failed: {}", error.what());
+			}
+			syncInProgress = false;
+		});
+	}
+
+	// Reads config.json. On failure, logs why and returns false, leaving the current settings untouched.
+	bool ReadConfig()
+	{
+		try
+		{
+			std::ifstream file{ GetConfigPath() };
+			if (!file.is_open())
+			{
+				Log::GetLog()->error("Can't open config.json");
+				return false;
+			}
+
+			nlohmann::json loaded;
+			file >> loaded;
+			if (!loaded.is_object())
+			{
+				Log::GetLog()->error("config.json must contain a JSON object");
+				return false;
+			}
+
+			config = std::move(loaded);
+			return true;
+		}
+		catch (const std::exception& error)
+		{
+			Log::GetLog()->error("Can't read config.json: {}", error.what());
+			return false;
 		}
 	}
 
-	void ReadConfig()
+	bool UseMySqlBackend(const nlohmann::json& settings)
 	{
-		const std::string config_path = GetConfigPath();
-		std::ifstream file{ config_path };
-		if (!file.is_open())
-			throw std::runtime_error("Can't open config.json");
+		const auto use_mysql = settings.find("UseMysql");
+		if (use_mysql != settings.end() && !use_mysql->is_boolean())
+			throw std::runtime_error("config.json: UseMysql must be true or false");
 
-		file >> config;
+		const auto legacy = settings.find("Database");
+		if (legacy == settings.end())
+			return use_mysql != settings.end() && use_mysql->get<bool>();
 
-		file.close();
+		if (*legacy != "mysql" && *legacy != "sqlite")
+			throw std::runtime_error("config.json: Database must be \"mysql\" or \"sqlite\"");
+
+		const bool legacy_mysql = *legacy == "mysql";
+		if (use_mysql != settings.end() && use_mysql->get<bool>() != legacy_mysql)
+			throw std::runtime_error("config.json: UseMysql and Database disagree; remove the legacy Database setting");
+
+		return legacy_mysql;
 	}
 
 	void Load()
 	{
 		Log::Get().Init("Permission");
 
-		try
-		{
-			ReadConfig();
-			SyncFrequency = config.value("ClusterSyncTime", 60);
-			if (SyncFrequency < 20)
-			{
-				SyncFrequency = 20;
-			}
-		}
-		catch (const std::exception& error)
-		{
-			Log::GetLog()->error(error.what());
-			throw;
-		}
+		if (!ReadConfig())
+			throw std::runtime_error("Permissions requires a readable, valid config.json");
 
-		if (config.value("Database", "sqlite") == "mysql")
+		SyncFrequency = config.value("ClusterSyncTime", 60);
+		if (SyncFrequency < 20)
+			SyncFrequency = 20;
+
+		if (UseMySqlBackend(config))
 		{
 			database = std::make_unique<MySql>(
 				config.value("MysqlHost", ""),
@@ -1023,7 +1078,8 @@ namespace Permissions
 
 		ArkApi::GetCommands().AddOnTimerCallback("DatabaseSync", &DatabaseSync);
 
-		pool.sleep_duration = 20000; // "if not set, default is 1ms which is overkill and will increase cpu usage a lot" - @Lethal 2021
+		pool = std::make_unique<thread_pool>();
+		pool->sleep_duration = 20000; // "if not set, default is 1ms which is overkill and will increase cpu usage a lot" - @Lethal 2021
 	}
 }
 
@@ -1032,7 +1088,21 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 	switch (ul_reason_for_call)
 	{
 	case DLL_PROCESS_ATTACH:
-		Permissions::Load();
+		// An exception must not escape DllMain. Returning FALSE makes the plugin fail to load cleanly. This is safe
+		// only because Load() creates the thread pool last, so a failure leaves no threads behind to join.
+		try
+		{
+			Permissions::Load();
+		}
+		catch (const std::exception& error)
+		{
+			Log::GetLog()->error("Permissions failed to start: {}", error.what());
+			return FALSE;
+		}
+		catch (...)
+		{
+			return FALSE;
+		}
 		break;
 	case DLL_PROCESS_DETACH:
 		break;

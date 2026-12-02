@@ -33,6 +33,7 @@
     <ClCompile Include="Private\SQLiteCpp\Column.cpp" />
     <ClCompile Include="Private\SQLiteCpp\Database.cpp" />
     <ClCompile Include="Private\SQLiteCpp\Exception.cpp" />
+    <ClCompile Include="Private\SQLiteCpp\Savepoint.cpp" />
     <ClCompile Include="Private\SQLiteCpp\Statement.cpp" />
     <ClCompile Include="Private\SQLiteCpp\Transaction.cpp" />
   </ItemGroup>
@@ -47,14 +48,14 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Ark|x64'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Atlas|x64'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
@@ -99,6 +100,7 @@
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>..\Libs;..\..\..\ARK-Server-API\out_lib</AdditionalLibraryDirectories>
+      <AdditionalDependencies>libmariadb.lib;zlib.lib;Ws2_32.lib;Secur32.lib;Crypt32.lib;Bcrypt.lib;Ncrypt.lib;Shlwapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <PostBuildEvent>
       <Command>
@@ -124,6 +126,7 @@
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>..\Libs;..\..\..\ARK-Server-API\out_lib</AdditionalLibraryDirectories>
+      <AdditionalDependencies>libmariadb.lib;zlib.lib;Ws2_32.lib;Secur32.lib;Crypt32.lib;Bcrypt.lib;Ncrypt.lib;Shlwapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

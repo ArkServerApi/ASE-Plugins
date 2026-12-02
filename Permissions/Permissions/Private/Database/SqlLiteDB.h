@@ -16,6 +16,8 @@ public:
 		try
 		{
 			db_.exec("PRAGMA journal_mode=WAL;");
+			// Flush permission changes on commit so they survive a system crash in WAL mode.
+			db_.exec("PRAGMA synchronous=FULL;");
 
 			db_.exec("create table if not exists Players ("
 				"Id integer primary key autoincrement not null,"
@@ -87,6 +89,7 @@ public:
 
 	bool AddPlayer(uint64 steam_id) override
 	{
+		const LocalWrite write(*this);
 		try
 		{
 			SQLite::Statement query(db_, "INSERT INTO Players (SteamId, Groups) VALUES (?, ?);");
@@ -182,11 +185,20 @@ public:
 	{
 		TArray<uint64> members;
 
-		std::lock_guard<std::mutex> lg(playersMutex);
-		for (auto& players : permissionPlayers)
+		// Copy the ids and release the lock first: IsPlayerInGroup takes playersMutex itself,
+		// and std::mutex can't be locked twice by the same thread.
+		std::vector<uint64> steam_ids;
 		{
-			if (Permissions::IsPlayerInGroup(players.first, group))
-				members.Add(players.first);
+			std::lock_guard<std::mutex> lg(playersMutex);
+			steam_ids.reserve(permissionPlayers.size());
+			for (const auto& player : permissionPlayers)
+				steam_ids.push_back(player.first);
+		}
+
+		for (uint64 steam_id : steam_ids)
+		{
+			if (Permissions::IsPlayerInGroup(steam_id, group))
+				members.Add(steam_id);
 		}
 
 		return members;
@@ -194,6 +206,7 @@ public:
 
 	std::optional<std::string> AddPlayerToGroup(uint64 steam_id, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id))
 			AddPlayer(steam_id);
 
@@ -211,8 +224,8 @@ public:
 
 			FString query_groups("");
 
-			for (const FString& f : groups)
-				query_groups += f + ",";
+			for (const FString& group_name : groups)
+				query_groups += group_name + ",";
 
 			SQLite::Statement query(db_, "UPDATE Players SET Groups = ? WHERE SteamId = ?;");
 			query.bind(1, query_groups.ToString());
@@ -233,6 +246,7 @@ public:
 
 	std::optional<std::string> RemovePlayerFromGroup(uint64 steam_id, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id) || !IsGroupExists(group))
 			return "Player or group does not exist";
 
@@ -270,6 +284,10 @@ public:
 
 	std::optional<std::string> AddGroup(const FString& group) override
 	{
+		const LocalWrite write(*this);
+		if (auto invalid = ValidateGroupName(group))
+			return invalid;
+
 		if (IsGroupExists(group))
 			return "Group already exists";
 
@@ -293,6 +311,7 @@ public:
 
 	std::optional<std::string> RemoveGroup(const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsGroupExists(group))
 			return "Group does not exist";
 
@@ -324,6 +343,7 @@ public:
 
 	std::optional<std::string> GroupGrantPermission(const FString& group, const FString& permission) override
 	{
+		const LocalWrite write(*this);
 		if (!IsGroupExists(group))
 			return "Group does not exist";
 
@@ -353,6 +373,7 @@ public:
 
 	std::optional<std::string> GroupRevokePermission(const FString& group, const FString& permission) override
 	{
+		const LocalWrite write(*this);
 		if (!IsGroupExists(group))
 			return "Group does not exist";
 
@@ -390,6 +411,7 @@ public:
 
 	std::optional<std::string> AddPlayerToTimedGroup(uint64 steam_id, const FString& group, int secs, int delaySecs) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id))
 			AddPlayer(steam_id);
 
@@ -433,7 +455,9 @@ public:
 					current_group->DelayUntilTime = delayUntilSecs;
 				}
 				else
-					current_group->ExpireAtTime += secs;
+					// Still active: extend by the active time only. secs counts from now and includes
+					// the delay, which doesn't apply to a group that is already running.
+					current_group->ExpireAtTime += (std::max)(secs - delaySecs, 0);
 			}
 		}
 		else
@@ -468,6 +492,7 @@ public:
 
 	std::optional<std::string> RemovePlayerFromTimedGroup(uint64 steam_id, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id) || !IsGroupExists(group))
 			return "Player or group does not exist";
 
@@ -507,12 +532,6 @@ public:
 		return {};
 	}
 
-	void UpdatePlayerGroupCallbacks(uint64 steamId, TArray<FString> groups) override
-	{
-		std::lock_guard<std::mutex> lg(playersMutex);
-		permissionPlayers[steamId].CallbackGroups = groups;
-	}
-
 	bool IsTribeExists(int tribeId) override
 	{
 		bool found = false;
@@ -528,6 +547,7 @@ public:
 
 	bool AddTribe(int tribeId) override
 	{
+		const LocalWrite write(*this);
 		try
 		{
 			SQLite::Statement query(db_, "INSERT INTO Tribes (TribeId) VALUES (?);");
@@ -577,6 +597,7 @@ public:
 
 	std::optional<std::string> AddTribeToGroup(int tribeId, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId))
 			AddTribe(tribeId);
 
@@ -594,8 +615,8 @@ public:
 
 			FString query_groups("");
 
-			for (const FString& f : groups)
-				query_groups += f + ",";
+			for (const FString& group_name : groups)
+				query_groups += group_name + ",";
 
 			SQLite::Statement query(db_, "UPDATE Tribes SET Groups = ? WHERE TribeId = ?;");
 			query.bind(1, query_groups.ToString());
@@ -616,6 +637,7 @@ public:
 
 	std::optional<std::string> RemoveTribeFromGroup(int tribeId, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId) || !IsGroupExists(group))
 			return "Tribe or group does not exist";
 
@@ -653,6 +675,7 @@ public:
 
 	std::optional<std::string> AddTribeToTimedGroup(int tribeId, const FString& group, int secs, int delaySecs) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId))
 			AddTribe(tribeId);
 
@@ -696,7 +719,9 @@ public:
 					current_group->DelayUntilTime = delayUntilSecs;
 				}
 				else
-					current_group->ExpireAtTime += secs;
+					// Still active: extend by the active time only. secs counts from now and includes
+					// the delay, which doesn't apply to a group that is already running.
+					current_group->ExpireAtTime += (std::max)(secs - delaySecs, 0);
 			}
 		}
 		else
@@ -731,6 +756,7 @@ public:
 
 	std::optional<std::string> RemoveTribeFromTimedGroup(int tribeId, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId) || !IsGroupExists(group))
 			return "Tribe or group does not exist";
 
@@ -770,28 +796,13 @@ public:
 		return {};
 	}
 
-	void UpdateTribeGroupCallbacks(int tribeId, TArray<FString> groups) override
+	bool Init() override
 	{
-		std::lock_guard<std::mutex> lg(tribesMutex);
-		permissionTribes[tribeId].CallbackGroups = groups;
+		// Read everything without holding the cache locks, then swap. A table that failed to read keeps its current cache.
+		return ReadAndApplySync();
 	}
 
-	void Init() override
-	{
-		groupsMutex.lock();
-		permissionGroups = InitGroups();
-		groupsMutex.unlock();
-
-		playersMutex.lock();
-		permissionPlayers = InitPlayers();
-		playersMutex.unlock();
-
-		tribesMutex.lock();
-		permissionTribes = InitTribes();
-		tribesMutex.unlock();
-	}
-
-	std::unordered_map<std::string, std::string> InitGroups() override
+	std::optional<std::unordered_map<std::string, std::string>> InitGroups() override
 	{
 		std::unordered_map<std::string, std::string> pGroups;
 
@@ -806,12 +817,13 @@ public:
 		catch (const std::exception& exception)
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			return std::nullopt;
 		}
 
 		return pGroups;
 	}
 
-	std::unordered_map<uint64, CachedPermission> InitPlayers() override
+	std::optional<std::unordered_map<uint64, CachedPermission>> InitPlayers() override
 	{
 		std::unordered_map<uint64, CachedPermission> pPlayers;
 
@@ -829,12 +841,13 @@ public:
 		catch (const std::exception& exception)
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			return std::nullopt;
 		}
 
 		return pPlayers;
 	}
 
-	std::unordered_map<int, CachedPermission> InitTribes() override
+	std::optional<std::unordered_map<int, CachedPermission>> InitTribes() override
 	{
 		std::unordered_map<int, CachedPermission> pTribes;
 
@@ -852,6 +865,7 @@ public:
 		catch (const std::exception& exception)
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			return std::nullopt;
 		}
 
 		return pTribes;
@@ -867,7 +881,7 @@ public:
 			}
 			catch (const std::exception& exception)
 			{
-				Log::GetLog()->critical("({} {}) Failed to update Permissions players table!", __FILE__, __FUNCTION__);
+				Log::GetLog()->critical("({} {}) Failed to update Permissions players table: {}", __FILE__, __FUNCTION__, exception.what());
 			}
 		}
 	}

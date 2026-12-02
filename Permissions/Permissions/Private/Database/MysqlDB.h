@@ -1,10 +1,12 @@
 #pragma once
 
+// The bundled mysql++11 wrapper passes size_t lengths to the C API's unsigned long parameters.
+#pragma warning(push)
+#pragma warning(disable: 4267)
 #include <mysql++11.h>
+#pragma warning(pop)
 
 #include "IDatabase.h"
-
-#pragma comment(lib, "mysqlclient.lib")
 
 class MySql : public IDatabase
 {
@@ -24,6 +26,7 @@ public:
 			options.autoreconnect = true;
 			options.timeout = 30;
 			options.port = port;
+			options_ = options;
 
 			bool result = db_.open(options);
 			if (!result)
@@ -105,9 +108,10 @@ public:
 
 	bool AddPlayer(uint64 steam_id) override
 	{
+		const LocalWrite write(*this);
 		try
 		{
-			if (db_.query(fmt::format("INSERT INTO {} (SteamId, PermissionGroups) VALUES ('{}', '{}');", table_players_, steam_id, "Default,")))
+			if (db_.query(fmt::format("INSERT INTO {} (SteamId, PermissionGroups) VALUES ({}, '{}');", table_players_, steam_id, "Default,")))
 			{
 				std::lock_guard<std::mutex> lg(playersMutex);
 				permissionPlayers[steam_id] = CachedPermission("Default,", "");
@@ -213,6 +217,7 @@ public:
 
 	std::optional<std::string> AddPlayerToGroup(uint64 steam_id, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id))
 			AddPlayer(steam_id);
 
@@ -230,13 +235,11 @@ public:
 
 			FString query_groups("");
 
-			for (const FString& f : groups)
-				query_groups += f + ",";
+			for (const FString& group_name : groups)
+				query_groups += group_name + ",";
 
-			const bool res = db_.query(fmt::format(
-				"UPDATE {} SET PermissionGroups = '{}' WHERE SteamId = {};",
-				table_players_, query_groups.ToString(), steam_id));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE SteamId = {};", table_players_, Esc(query_groups.ToString()), steam_id));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -257,6 +260,7 @@ public:
 
 	std::optional<std::string> RemovePlayerFromGroup(uint64 steam_id, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id) || !IsGroupExists(group))
 			return "Player or group does not exist";
 
@@ -275,9 +279,8 @@ public:
 
 		try
 		{
-			const bool res = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE SteamId = {};",
-				table_players_, new_groups.ToString(), steam_id));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE SteamId = {};", table_players_, Esc(new_groups.ToString()), steam_id));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -298,14 +301,17 @@ public:
 
 	std::optional<std::string> AddGroup(const FString& group) override
 	{
+		const LocalWrite write(*this);
+		if (auto invalid = ValidateGroupName(group))
+			return invalid;
+
 		if (IsGroupExists(group))
 			return "Group already exists";
 
 		try
 		{
-			const bool res = db_.query(fmt::format("INSERT INTO {} (GroupName) VALUES ('{}');", table_groups_,
-				group.ToString()));
-			if (!res)
+			const bool updated = db_.query(fmt::format("INSERT INTO {} (GroupName) VALUES ('{}');", table_groups_, Esc(group.ToString())));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -326,6 +332,7 @@ public:
 
 	std::optional<std::string> RemoveGroup(const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsGroupExists(group))
 			return "Group does not exist";
 
@@ -342,9 +349,8 @@ public:
 
 		try
 		{
-			const bool res = db_.query(fmt::format("DELETE FROM {} WHERE GroupName = '{}';", table_groups_,
-				group.ToString()));
-			if (!res)
+			const bool updated = db_.query(fmt::format("DELETE FROM {} WHERE GroupName = '{}';", table_groups_, Esc(group.ToString())));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -365,6 +371,7 @@ public:
 
 	std::optional<std::string> GroupGrantPermission(const FString& group, const FString& permission) override
 	{
+		const LocalWrite write(*this);
 		if (!IsGroupExists(group))
 			return "Group does not exist";
 
@@ -373,10 +380,8 @@ public:
 
 		try
 		{
-			const bool res = db_.query(fmt::format(
-				"UPDATE {} SET Permissions = concat(Permissions, '{},') WHERE GroupName = '{}';",
-				table_groups_, permission.ToString(), group.ToString()));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET Permissions = concat(Permissions, '{},') WHERE GroupName = '{}';", table_groups_, Esc(permission.ToString()), Esc(group.ToString())));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -398,6 +403,7 @@ public:
 
 	std::optional<std::string> GroupRevokePermission(const FString& group, const FString& permission) override
 	{
+		const LocalWrite write(*this);
 		if (!IsGroupExists(group))
 			return "Group does not exist";
 
@@ -416,9 +422,8 @@ public:
 
 		try
 		{
-			const bool res = db_.query(fmt::format("UPDATE {} SET Permissions = '{}' WHERE GroupName = '{}';",
-				table_groups_, new_permissions.ToString(), group.ToString()));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET Permissions = '{}' WHERE GroupName = '{}';", table_groups_, Esc(new_permissions.ToString()), Esc(group.ToString())));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -439,6 +444,7 @@ public:
 
 	std::optional<std::string> AddPlayerToTimedGroup(uint64 steam_id, const FString& group, int secs, int delaySecs) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id))
 			AddPlayer(steam_id);
 
@@ -482,7 +488,9 @@ public:
 					current_group->DelayUntilTime = delayUntilSecs;
 				}
 				else
-					current_group->ExpireAtTime += secs;
+					// Still active: extend by the active time only. secs counts from now and includes
+					// the delay, which doesn't apply to a group that is already running.
+					current_group->ExpireAtTime += (std::max)(secs - delaySecs, 0);
 			}
 		}
 		else
@@ -497,9 +505,8 @@ public:
 		}
 		try
 		{
-			const bool res = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE SteamId = {};",
-				table_players_, new_groups.ToString(), steam_id));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE SteamId = {};", table_players_, Esc(new_groups.ToString()), steam_id));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -520,6 +527,7 @@ public:
 
 	std::optional<std::string> RemovePlayerFromTimedGroup(uint64 steam_id, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsPlayerExists(steam_id) || !IsGroupExists(group))
 			return "Player or group does not exist";
 
@@ -543,9 +551,8 @@ public:
 
 		try
 		{
-			const bool res = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE SteamId = {};",
-				table_players_, new_groups.ToString(), steam_id));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE SteamId = {};", table_players_, Esc(new_groups.ToString()), steam_id));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -564,12 +571,6 @@ public:
 		return {};
 	}
 
-	void UpdatePlayerGroupCallbacks(uint64 steamId, TArray<FString> groups) override
-	{
-		std::lock_guard<std::mutex> lg(playersMutex);
-		permissionPlayers[steamId].CallbackGroups = groups;
-	}
-
 	bool IsTribeExists(int tribeId) override
 	{
 		bool found = false;
@@ -585,6 +586,7 @@ public:
 
 	bool AddTribe(int tribeId) override
 	{
+		const LocalWrite write(*this);
 		try
 		{
 			if (db_.query(fmt::format("INSERT INTO {} (TribeId) VALUES ({});", table_tribes_, tribeId)))
@@ -632,6 +634,7 @@ public:
 
 	std::optional<std::string> AddTribeToGroup(int tribeId, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId))
 			AddTribe(tribeId);
 
@@ -649,13 +652,11 @@ public:
 
 			FString query_groups("");
 
-			for (const FString& f : groups)
-				query_groups += f + ",";
+			for (const FString& group_name : groups)
+				query_groups += group_name + ",";
 
-			const bool res = db_.query(fmt::format(
-				"UPDATE {} SET PermissionGroups = '{}' WHERE TribeId = {};",
-				table_tribes_, query_groups.ToString(), tribeId));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(query_groups.ToString()), tribeId));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -676,6 +677,7 @@ public:
 
 	std::optional<std::string> RemoveTribeFromGroup(int tribeId, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId) || !IsGroupExists(group))
 			return "Tribe or group does not exist";
 
@@ -694,9 +696,8 @@ public:
 
 		try
 		{
-			const bool res = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE TribeId = {};",
-				table_tribes_, new_groups.ToString(), tribeId));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(new_groups.ToString()), tribeId));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -717,6 +718,7 @@ public:
 
 	std::optional<std::string> AddTribeToTimedGroup(int tribeId, const FString& group, int secs, int delaySecs) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId))
 			AddTribe(tribeId);
 
@@ -760,7 +762,9 @@ public:
 					current_group->DelayUntilTime = delayUntilSecs;
 				}
 				else
-					current_group->ExpireAtTime += secs;
+					// Still active: extend by the active time only. secs counts from now and includes
+					// the delay, which doesn't apply to a group that is already running.
+					current_group->ExpireAtTime += (std::max)(secs - delaySecs, 0);
 			}
 		}
 		else
@@ -775,9 +779,8 @@ public:
 		}
 		try
 		{
-			const bool res = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE TribeId = {};",
-				table_tribes_, new_groups.ToString(), tribeId));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(new_groups.ToString()), tribeId));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -798,6 +801,7 @@ public:
 
 	std::optional<std::string> RemoveTribeFromTimedGroup(int tribeId, const FString& group) override
 	{
+		const LocalWrite write(*this);
 		if (!IsTribeExists(tribeId) || !IsGroupExists(group))
 			return "Tribe or group does not exist";
 
@@ -821,9 +825,8 @@ public:
 
 		try
 		{
-			const bool res = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE TribeId = {};",
-				table_tribes_, new_groups.ToString(), tribeId));
-			if (!res)
+			const bool updated = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(new_groups.ToString()), tribeId));
+			if (!updated)
 			{
 				return "Unexpected DB error";
 			}
@@ -842,37 +845,32 @@ public:
 		return {};
 	}
 
-	void UpdateTribeGroupCallbacks(int tribeId, TArray<FString> groups) override
+	bool Init() override
 	{
-		std::lock_guard<std::mutex> lg(tribesMutex);
-		permissionTribes[tribeId].CallbackGroups = groups;
+		// Sync reads use their own connection. Init runs on the thread pool while the game thread writes through
+		// db_, and a MySQL connection can't be shared between threads: daotk only locks around sending the query,
+		// not around reading the result.
+		std::lock_guard<std::mutex> lg(syncMutex_);
+		if (!sync_db_open_)
+		{
+			sync_db_open_ = sync_db_.open(options_);
+			if (!sync_db_open_)
+			{
+				Log::GetLog()->error("({} {}) Couldn't open the sync connection, keeping the current cache", __FILE__, __FUNCTION__);
+				return true;
+			}
+		}
+
+		return ReadAndApplySync();
 	}
 
-	void Init() override
-	{
-		auto pGroups = InitGroups();
-		groupsMutex.lock();
-		permissionGroups = pGroups;
-		groupsMutex.unlock();
-
-		auto pPlayers = InitPlayers();
-		playersMutex.lock();
-		permissionPlayers = pPlayers;
-		playersMutex.unlock();
-
-		auto pTribes = InitTribes();
-		tribesMutex.lock();
-		permissionTribes = pTribes;
-		tribesMutex.unlock();
-	}
-
-	std::unordered_map<std::string, std::string> InitGroups() override
+	std::optional<std::unordered_map<std::string, std::string>> InitGroups() override
 	{
 		std::unordered_map<std::string, std::string> pGroups;
 
 		try
 		{
-			db_.query(fmt::format("SELECT GroupName, Permissions FROM {};", table_groups_))
+			sync_db_.query(fmt::format("SELECT GroupName, Permissions FROM {};", table_groups_))
 				.each([&pGroups](std::string groupName, std::string groupPermissions)
 					{
 						pGroups[groupName] = groupPermissions;
@@ -882,18 +880,19 @@ public:
 		catch (const std::exception& exception)
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			return std::nullopt;
 		}
 
 		return pGroups;
 	}
 
-	std::unordered_map<uint64, CachedPermission> InitPlayers() override
+	std::optional<std::unordered_map<uint64, CachedPermission>> InitPlayers() override
 	{
 		std::unordered_map<uint64, CachedPermission> pPlayers;
 
 		try
 		{
-			db_.query(fmt::format("SELECT SteamId, PermissionGroups, TimedPermissionGroups FROM {};", table_players_))
+			sync_db_.query(fmt::format("SELECT SteamId, PermissionGroups, TimedPermissionGroups FROM {};", table_players_))
 				.each([&pPlayers](uint64 steam_id, std::string groups, std::string timedGroups)
 					{
 						pPlayers[steam_id] = CachedPermission(FString(groups), FString(timedGroups));
@@ -903,18 +902,19 @@ public:
 		catch (const std::exception& exception)
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			return std::nullopt;
 		}
 
 		return pPlayers;
 	}
 
-	std::unordered_map<int, CachedPermission> InitTribes() override
+	std::optional<std::unordered_map<int, CachedPermission>> InitTribes() override
 	{
 		std::unordered_map<int, CachedPermission> pTribes;
 
 		try
 		{
-			db_.query(fmt::format("SELECT TribeId, PermissionGroups, TimedPermissionGroups FROM {};", table_tribes_))
+			sync_db_.query(fmt::format("SELECT TribeId, PermissionGroups, TimedPermissionGroups FROM {};", table_tribes_))
 				.each([&pTribes](int tribeId, std::string groups, std::string timedGroups)
 					{
 						pTribes[tribeId] = CachedPermission(FString(groups), FString(timedGroups));
@@ -924,6 +924,7 @@ public:
 		catch (const std::exception& exception)
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			return std::nullopt;
 		}
 
 		return pTribes;
@@ -941,7 +942,33 @@ public:
 	}
 
 private:
+	// Escapes a value for use inside '...' in a query (same set of characters as mysql_real_escape_string).
+	static std::string Esc(const std::string& in)
+	{
+		std::string out;
+		out.reserve(in.size());
+		for (const char c : in)
+		{
+			switch (c)
+			{
+			case '\0': out += "\\0"; break;
+			case '\n': out += "\\n"; break;
+			case '\r': out += "\\r"; break;
+			case '\\': out += "\\\\"; break;
+			case '\'': out += "\\'"; break;
+			case '"': out += "\\\""; break;
+			case '\x1a': out += "\\Z"; break;
+			default: out += c;
+			}
+		}
+		return out;
+	}
+
 	daotk::mysql::connection db_;
+	daotk::mysql::connection sync_db_;
+	daotk::mysql::connect_options options_;
+	std::mutex syncMutex_;
+	bool sync_db_open_ = false;
 	std::string table_players_;
 	std::string table_tribes_;
 	std::string table_groups_;
