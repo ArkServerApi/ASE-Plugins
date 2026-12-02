@@ -2,6 +2,8 @@
 
 #include <API/Ark/Ark.h>
 
+enum class TransferResult { Success, InsufficientPoints, Failed };
+
 class IDatabase
 {
 public:
@@ -24,6 +26,7 @@ public:
 	virtual bool SetPoints(uint64 steam_id, int amount) = 0;
 	virtual bool AddPoints(uint64 steam_id, int amount) = 0;
 	virtual bool SpendPoints(uint64 steam_id, int amount) = 0;
+	virtual TransferResult TransferPoints(uint64 sender, uint64 recipient, int amount) = 0;
 	virtual bool AddTotalSpent(uint64 steam_id, int amount) = 0;
 	virtual int GetTotalSpent(uint64 steam_id) = 0;
 	virtual bool DeleteAllPoints() = 0;

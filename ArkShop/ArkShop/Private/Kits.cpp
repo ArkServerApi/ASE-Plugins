@@ -1,3 +1,4 @@
+#include "Registrations.h"
 #include <Kits.h>
 
 #include <DBHelper.h>
@@ -72,6 +73,8 @@ namespace ArkShop::Kits
 	 */
 	bool IsKitExists(const FString& kit_name)
 	{
+		if (!ArkShop::active)
+			return false;
 		const auto& kits_list = config["Kits"];
 
 		std::string kit_name_str = kit_name.ToString();
@@ -86,6 +89,8 @@ namespace ArkShop::Kits
 	 */
 	bool ChangeKitAmount(const FString& kit_name, int amount, uint64 steam_id)
 	{
+		if (!ArkShop::active)
+			return false;
 		if (amount == 0)
 		{
 			// We got nothing to change
@@ -151,6 +156,8 @@ namespace ArkShop::Kits
 	*/
 	bool CanUseKit(AShooterPlayerController* player_controller, uint64 steam_id, const FString& kit_name)
 	{
+		if (!ArkShop::active)
+			return false;
 		if (player_controller == nullptr || ArkApi::IApiUtils::IsPlayerDead(player_controller))
 		{
 			return false;
@@ -764,6 +771,8 @@ namespace ArkShop::Kits
 	void Hook_AShooterCharacter_AuthPostSpawnInit(AShooterCharacter* _this)
 	{
 		AShooterCharacter_AuthPostSpawnInit_original(_this);
+		if (!active)
+			return;
 
 		// Runs on every spawn: nothing here may throw out of the hook
 		try
@@ -810,33 +819,16 @@ namespace ArkShop::Kits
 
 	void Init()
 	{
-		auto& commands = ArkApi::GetCommands();
+		Registrations::Chat(GetText("KitCmd"), ArkShop::Guard(&Kit, "Kit"));
+		Registrations::Chat(GetText("BuyKitCmd"), ArkShop::Guard(&BuyKit, "BuyKit"));
 
-		commands.AddChatCommand(GetText("KitCmd"), ArkShop::Guard(&Kit, "Kit"));
-		commands.AddChatCommand(GetText("BuyKitCmd"), ArkShop::Guard(&BuyKit, "BuyKit"));
+		Registrations::Console("ChangeKitAmount", ArkShop::Guard(&ChangeKitAmountCmd, "ChangeKitAmountCmd"));
+		Registrations::Console("ResetKits", ArkShop::Guard(&ResetKitsCmd, "ResetKitsCmd"));
 
-		commands.AddConsoleCommand("ChangeKitAmount", ArkShop::Guard(&ChangeKitAmountCmd, "ChangeKitAmountCmd"));
-		commands.AddConsoleCommand("ResetKits", ArkShop::Guard(&ResetKitsCmd, "ResetKitsCmd"));
+		Registrations::Rcon("ChangeKitAmount", ArkShop::Guard(&ChangeKitAmountRcon, "ChangeKitAmountRcon"));
 
-		commands.AddRconCommand("ChangeKitAmount", ArkShop::Guard(&ChangeKitAmountRcon, "ChangeKitAmountRcon"));
-
-		ArkApi::GetHooks().SetHook("AShooterCharacter.AuthPostSpawnInit", &Hook_AShooterCharacter_AuthPostSpawnInit,
+		Registrations::Hook("AShooterCharacter.AuthPostSpawnInit", &Hook_AShooterCharacter_AuthPostSpawnInit,
 			&AShooterCharacter_AuthPostSpawnInit_original);
 	}
 
-	void Unload()
-	{
-		auto& commands = ArkApi::GetCommands();
-
-		commands.RemoveChatCommand(GetText("KitCmd"));
-		commands.RemoveChatCommand(GetText("BuyKitCmd"));
-
-		commands.RemoveConsoleCommand("ChangeKitAmount");
-		commands.RemoveConsoleCommand("ResetKits");
-
-		commands.RemoveRconCommand("ChangeKitAmount");
-
-		ArkApi::GetHooks().DisableHook("AShooterCharacter.AuthPostSpawnInit",
-			&Hook_AShooterCharacter_AuthPostSpawnInit);
-	}
 } // namespace Kits // namespace ArkShop

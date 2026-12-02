@@ -5,7 +5,8 @@
 #include <Tools.h>
 
 #include <filesystem>
-#include <system_error>
+#include <limits>
+#include <mutex>
 
 #include "IDatabase.h"
 #include "../ArkShop.h"
@@ -19,28 +20,21 @@ public:
 			: path),
 		db_(db_path_)
 	{
-		try
-		{
-			db_ << "create table if not exists Players ("
-				"Id integer primary key autoincrement not null,"
-				"SteamId integer default 0,"
-				"Kits text default '{}',"
-				"Points integer default 0,"
-				"TotalSpent integer default 0"
-				");";
-
-			RemoveDuplicatePlayers();
-		}
-		catch (const std::exception& exception)
-		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
-		}
+		db_ << "create table if not exists Players ("
+			"Id integer primary key autoincrement not null,"
+			"SteamId integer not null default 0,"
+			"Kits text default '{}',"
+			"Points integer default 0,"
+			"TotalSpent integer default 0"
+			");";
+		MigratePlayers();
 	}
 
 	bool TryAddNewPlayer(uint64 steam_id) override
 	{
 		try
 		{
+			std::lock_guard<std::mutex> lock(db_mutex_);
 			// OR IGNORE with the unique index: the spawn hook calls this on every spawn, and without the index
 			// each spawn added another row for the same player
 			db_ << "INSERT OR IGNORE INTO Players (SteamId) VALUES (?);"
@@ -60,6 +54,7 @@ public:
 
 		try
 		{
+			std::lock_guard<std::mutex> lock(db_mutex_);
 			db_ << "SELECT count(1) FROM Players WHERE SteamId = ?;" << steam_id >> count;
 		}
 		catch (const sqlite::sqlite_exception& exception)
@@ -83,6 +78,7 @@ public:
 
 		try
 		{
+			std::lock_guard<std::mutex> lock(db_mutex_);
 			db_ << "SELECT Kits FROM Players WHERE SteamId = ?;" << steam_id
 				>> [&](std::unique_ptr<std::string> kits)
 				{
@@ -103,6 +99,7 @@ public:
 	{
 		try
 		{
+			std::lock_guard<std::mutex> lock(db_mutex_);
 			db_ << "UPDATE Players SET Kits = ? WHERE SteamId = ?;" << kits_data << steam_id;
 			return true;
 		}
@@ -117,6 +114,7 @@ public:
 	{
 		try
 		{
+			std::lock_guard<std::mutex> lock(db_mutex_);
 			db_ << "UPDATE Players SET Kits = \"{}\";";
 			return true;
 		}
@@ -133,6 +131,7 @@ public:
 
 		try
 		{
+			std::lock_guard<std::mutex> lock(db_mutex_);
 			db_ << "SELECT Points FROM Players WHERE SteamId = ?;" << steam_id >> points;
 		}
 		catch (const sqlite::sqlite_exception& exception)
@@ -147,6 +146,7 @@ public:
 	{
 		try
 		{
+			std::lock_guard<std::mutex> lock(db_mutex_);
 			db_ << "UPDATE Players SET Points = ? WHERE SteamId = ?;" << amount << steam_id;
 		}
 		catch (const sqlite::sqlite_exception& exception)
@@ -165,38 +165,58 @@ public:
 
 		try
 		{
-			db_ << "UPDATE Players SET Points = Points + ? WHERE SteamId = ?;" << amount << steam_id;
+			std::lock_guard<std::mutex> lock(db_mutex_);
+			db_ << "UPDATE Players SET Points = Points + ? WHERE SteamId = ? AND Points <= ?;"
+				<< amount << steam_id << ((std::numeric_limits<int>::max)() - amount);
+			return sqlite3_changes(db_.connection().get()) == 1;
 		}
 		catch (const sqlite::sqlite_exception& exception)
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
 			return false;
 		}
-
-		return true;
 	}
 
 	bool SpendPoints(uint64 steam_id, int amount) override
 	{
 		if (amount < 0)
 			return false;
-
 		try
 		{
-			// Only if the balance covers it, in one statement, so the balance can't go negative
-			db_ << "UPDATE Players SET Points = Points - ? WHERE SteamId = ? AND Points >= ?;" << amount << steam_id << amount;
-			if (sqlite3_changes(db_.connection().get()) < 1)
-				return false;
+			std::lock_guard<std::mutex> lock(db_mutex_);
+			return Debit(steam_id, amount);
 		}
-		catch (const sqlite::sqlite_exception& exception)
+		catch (const std::exception& error)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			Log::GetLog()->error("ArkShop debit failed: {}", error.what());
 			return false;
 		}
+	}
 
-		// SQLite never counted TotalSpent; count it as the MySQL backend does
-		AddTotalSpent(steam_id, amount);
-		return true;
+	TransferResult TransferPoints(uint64 sender, uint64 recipient, int amount) override
+	{
+		if (amount <= 0 || sender == recipient)
+			return TransferResult::Failed;
+
+		std::lock_guard<std::mutex> lock(db_mutex_);
+		try
+		{
+			Transaction transaction(db_.connection().get());
+			if (!Debit(sender, amount))
+				return TransferResult::InsufficientPoints;
+
+			db_ << "UPDATE Players SET Points = Points + ? WHERE SteamId = ? AND Points <= ?;"
+				<< amount << recipient << ((std::numeric_limits<int>::max)() - amount);
+			if (sqlite3_changes(db_.connection().get()) != 1)
+				return TransferResult::Failed;
+			transaction.Commit();
+			return TransferResult::Success;
+		}
+		catch (const std::exception& error)
+		{
+			Log::GetLog()->error("ArkShop trade failed: {}", error.what());
+			return TransferResult::Failed;
+		}
 	}
 
 	bool AddTotalSpent(uint64 steam_id, int amount) override
@@ -207,6 +227,7 @@ public:
 
 		try
 		{
+			std::lock_guard<std::mutex> lock(db_mutex_);
 			db_ << "UPDATE Players SET TotalSpent = MAX(TotalSpent + ?, 0) WHERE SteamId = ?;" << amount << steam_id;
 		}
 		catch (const sqlite::sqlite_exception& exception)
@@ -224,6 +245,7 @@ public:
 
 		try
 		{
+			std::lock_guard<std::mutex> lock(db_mutex_);
 			db_ << "SELECT TotalSpent FROM Players WHERE SteamId = ?;" << steam_id >> points;
 		}
 		catch (const sqlite::sqlite_exception& exception)
@@ -238,6 +260,7 @@ public:
 	{
 		try
 		{
+			std::lock_guard<std::mutex> lock(db_mutex_);
 			db_ << "UPDATE Players SET Points = 0;";
 			return true;
 		}
@@ -249,35 +272,101 @@ public:
 	}
 
 private:
-	/**
-	 * \brief Older versions had no unique index on SteamId, so every spawn added a row for the player. Keeps the
-	 * first row of each player (the one reads returned), after copying the database file, then adds the index.
-	 */
-	void RemoveDuplicatePlayers()
+	class Transaction
 	{
+	public:
+		explicit Transaction(sqlite3* connection) : connection_(connection) { Execute("BEGIN IMMEDIATE;"); }
+		~Transaction()
+		{
+			if (!sqlite3_get_autocommit(connection_))
+				sqlite3_exec(connection_, "ROLLBACK;", nullptr, nullptr, nullptr);
+		}
+		void Commit() { Execute("COMMIT;"); }
+
+	private:
+		void Execute(const char* sql)
+		{
+			if (sqlite3_exec(connection_, sql, nullptr, nullptr, nullptr) != SQLITE_OK)
+				throw std::runtime_error(sqlite3_errmsg(connection_));
+		}
+		sqlite3* connection_;
+	};
+
+	bool Debit(uint64 steam_id, int amount)
+	{
+		db_ << "UPDATE Players SET Points = Points - ?, TotalSpent = COALESCE(TotalSpent, 0) + ? "
+			"WHERE SteamId = ? AND Points >= ?;" << amount << amount << steam_id << amount;
+		return sqlite3_changes(db_.connection().get()) == 1;
+	}
+
+	std::string BackupPlayers()
+	{
+		std::string path = db_path_ + ".before-dedupe";
+		for (unsigned int suffix = 1; std::filesystem::exists(path); ++suffix)
+			path = db_path_ + ".before-dedupe." + std::to_string(suffix);
+
+		// The migration holds the writer lock. A separate read connection sees the stable, committed snapshot,
+		// including data in the WAL, and allows the backup API to run before any rows are removed.
+		using Connection = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
+		sqlite3* handle = nullptr;
+		const int source_result = sqlite3_open_v2(db_path_.c_str(), &handle, SQLITE_OPEN_READONLY, nullptr);
+		Connection source(handle, &sqlite3_close);
+		if (source_result != SQLITE_OK)
+			throw std::runtime_error("couldn't open the SQLite backup source");
+
+		handle = nullptr;
+		const int destination_result = sqlite3_open_v2(path.c_str(), &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
+		Connection destination(handle, &sqlite3_close);
+		if (destination_result != SQLITE_OK)
+			throw std::runtime_error("couldn't create SQLite backup " + path);
+
+		sqlite3_backup* backup = sqlite3_backup_init(destination.get(), "main", source.get(), "main");
+		if (!backup)
+			throw std::runtime_error(sqlite3_errmsg(destination.get()));
+		const int step = sqlite3_backup_step(backup, -1);
+		const int finish = sqlite3_backup_finish(backup);
+		if (step != SQLITE_DONE || finish != SQLITE_OK)
+			throw std::runtime_error("SQLite backup failed: " + std::string(sqlite3_errmsg(destination.get())));
+		return path;
+	}
+
+	void MigratePlayers()
+	{
+		Transaction transaction(db_.connection().get());
+		int invalid = 0;
+		db_ << "SELECT EXISTS(SELECT 1 FROM Players WHERE SteamId IS NULL);" >> invalid;
+		if (invalid)
+			throw std::runtime_error("ArkShop SQLite migration found a NULL SteamId");
+
 		int duplicates = 0;
 		db_ << "SELECT COUNT(*) - COUNT(DISTINCT SteamId) FROM Players;" >> duplicates;
-
+		std::string backup_path;
 		if (duplicates > 0)
 		{
-			const std::string backup_path = db_path_ + ".before-dedupe";
-			std::error_code error;
-			std::filesystem::copy_file(db_path_, backup_path, std::filesystem::copy_options::overwrite_existing, error);
-			if (error)
-			{
-				Log::GetLog()->critical("({} {}) {} duplicate player rows found, but the database couldn't be copied to {} ({}); "
-					"leaving them", __FILE__, __FUNCTION__, duplicates, backup_path, error.message());
-				return;
-			}
-
+			backup_path = BackupPlayers();
+			int conflicting = 0;
+			db_ << "SELECT EXISTS(SELECT 1 FROM Players GROUP BY SteamId HAVING COUNT(*) > 1 AND ("
+				"COUNT(DISTINCT COALESCE(hex(CAST(Kits AS BLOB)), 'NULL')) > 1 OR COUNT(DISTINCT quote(Points)) > 1 OR "
+				"COUNT(DISTINCT quote(TotalSpent)) > 1));" >> conflicting;
+			if (conflicting)
+				throw std::runtime_error("Conflicting duplicate ArkShop player records require reconciliation. Backup: " + backup_path);
 			db_ << "DELETE FROM Players WHERE Id NOT IN (SELECT MIN(Id) FROM Players GROUP BY SteamId);";
-			Log::GetLog()->warn("Removed {} duplicate player rows; the database before this is in {}", duplicates, backup_path);
 		}
 
 		db_ << "CREATE UNIQUE INDEX IF NOT EXISTS Players_SteamId ON Players (SteamId);";
+		int unique_steam_id = 0;
+		db_ << "SELECT COUNT(*) FROM pragma_index_list('Players') "
+			"WHERE name = 'Players_SteamId' AND [unique] = 1 AND partial = 0 "
+			"AND (SELECT COUNT(*) FROM pragma_index_info('Players_SteamId')) = 1 "
+			"AND (SELECT name FROM pragma_index_info('Players_SteamId')) = 'SteamId';" >> unique_steam_id;
+		if (unique_steam_id != 1)
+			throw std::runtime_error("ArkShop requires a unique, single-column SteamId index");
+		transaction.Commit();
+		if (duplicates > 0)
+			Log::GetLog()->warn("Removed {} identical duplicate ArkShop player records. Backup: {}", duplicates, backup_path);
 	}
 
 	std::string db_path_;
-
+	std::mutex db_mutex_;
 	sqlite::database db_;
 };

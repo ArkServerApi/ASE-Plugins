@@ -1,3 +1,4 @@
+#include "Registrations.h"
 #include "Database/MysqlDB.h"
 #include "Database/SqlLiteDB.h"
 
@@ -690,7 +691,8 @@ bool Hook_AShooterGameMode_HandleNewPlayer(AShooterGameMode* _this, AShooterPlay
 	// Every login runs through here: nothing may throw out of it, and the original always runs
 	try
 	{
-		RegisterLogin(new_player);
+		if (ArkShop::active)
+			RegisterLogin(new_player);
 	}
 	catch (const std::exception& exception)
 	{
@@ -773,11 +775,8 @@ void RegisterLogin(AShooterPlayerController* new_player)
 
 void Hook_AShooterGameMode_Logout(AShooterGameMode* _this, AController* exiting)
 {
-	// Remove player from the online list
-
-	const uint64 steam_id = ArkApi::IApiUtils::GetSteamIdFromController(exiting);
-
-	ArkShop::TimedRewards::Get().RemovePlayer(steam_id);
+	if (ArkShop::active)
+		ArkShop::TimedRewards::Get().RemovePlayer(ArkApi::IApiUtils::GetSteamIdFromController(exiting));
 
 	AShooterGameMode_Logout_original(_this, exiting);
 }
@@ -968,6 +967,8 @@ bool ArkShop::BuildCommands(AShooterPlayerController* player_controller, uint64 
 				fmt::arg("tribeid", ArkApi::GetApiUtils().GetTribeID(player_controller))
 			).c_str();
 			shop_command.exec_as_admin = item.value("ExecuteAsAdmin", false);
+			if (const auto output = item.find("ExpectedOutput"); output != item.end() && output->is_string())
+				shop_command.expected_output = output->get<std::string>().c_str();
 
 			out.push_back(shop_command);
 		}
@@ -982,25 +983,33 @@ bool ArkShop::BuildCommands(AShooterPlayerController* player_controller, uint64 
 	return true;
 }
 
-void ArkShop::RunCommands(AShooterPlayerController* player_controller, std::vector<ShopCommand>& commands)
+bool ArkShop::RunCommands(AShooterPlayerController* player_controller, std::vector<ShopCommand>& commands, bool verify)
 {
 	for (auto& shop_command : commands)
 	{
 		const bool was_admin = player_controller->bIsAdmin()();
+		struct RestoreAdmin
+		{
+			AShooterPlayerController* player;
+			bool was_admin;
+			~RestoreAdmin() { player->bIsAdmin() = was_admin; }
+		} restore{player_controller, was_admin};
 
 		if (!was_admin && shop_command.exec_as_admin)
 			player_controller->bIsAdmin() = true;
 
 		FString command_output;
 		((APlayerController*)player_controller)->ConsoleCommand(&command_output, &shop_command.command, false);
-
-		if (!was_admin && shop_command.exec_as_admin)
-			player_controller->bIsAdmin() = false;
+		if (verify && (shop_command.expected_output.IsEmpty() || !command_output.Equals(shop_command.expected_output)))
+			return false;
 	}
+	return true;
 }
 
 bool ArkShop::IsStoreEnabled(AShooterPlayerController* player_controller)
 {
+	if (!ArkShop::active)
+		return false;
 	if (!store_enabled)
 	{
 		ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *closed_store_reason);
@@ -1096,8 +1105,12 @@ void ShowHelp(AShooterPlayerController* player_controller, FString* /*unused*/, 
 	}
 }
 
-// Set once Load got past reading the config, so Unload knows there is something to remove
-bool load_started = false;
+void Unload()
+{
+	ArkShop::active = false;
+	ArkShop::Registrations::Clear();
+	ArkShop::database.reset();
+}
 
 void Load()
 {
@@ -1114,8 +1127,6 @@ void Load()
 		Log::GetLog()->critical("ArkShop not started, config.json couldn't be read: {}", error.what());
 		return;
 	}
-
-	load_started = true;
 
 	try
 	{
@@ -1138,11 +1149,6 @@ void Load()
 			ArkShop::database = std::make_unique<SqlLite>(db_path);
 		}
 
-		ArkShop::Points::Init();
-		ArkShop::Store::Init();
-		ArkShop::Kits::Init();
-		ArkShop::StoreSell::Init();
-
 		//Discord Functions
 		const auto& discord_config = ArkShop::config["General"].value("Discord", nlohmann::json::object());
 
@@ -1150,53 +1156,40 @@ void Load()
 		ArkShop::discord_sender_name = discord_config.value("SenderName", "");
 		ArkShop::discord_webhook_url = discord_config.value("URL", "").c_str();
 
+		ArkShop::Points::Init();
+		ArkShop::Store::Init();
+		ArkShop::Kits::Init();
+		ArkShop::StoreSell::Init();
+
 		const FString help = ArkShop::GetText("HelpCmd");
 		if (help != ArkApi::Tools::Utf8Decode("No message").c_str())
 		{
-			ArkApi::GetCommands().AddChatCommand(help, ArkShop::Guard(&ShowHelp, "ShowHelp"));
+			ArkShop::Registrations::Chat(help, ArkShop::Guard(&ShowHelp, "ShowHelp"));
 		}
 
-		ArkApi::GetHooks().SetHook("AShooterGameMode.HandleNewPlayer_Implementation", &Hook_AShooterGameMode_HandleNewPlayer, &AShooterGameMode_HandleNewPlayer_original);
-		ArkApi::GetHooks().SetHook("AShooterGameMode.Logout", &Hook_AShooterGameMode_Logout, &AShooterGameMode_Logout_original);
+		ArkShop::Registrations::Hook("AShooterGameMode.HandleNewPlayer_Implementation", &Hook_AShooterGameMode_HandleNewPlayer, &AShooterGameMode_HandleNewPlayer_original);
+		ArkShop::Registrations::Hook("AShooterGameMode.Logout", &Hook_AShooterGameMode_Logout, &AShooterGameMode_Logout_original);
 
-		ArkApi::GetCommands().AddConsoleCommand("ArkShop.Reload", ArkShop::Guard(&ReloadConfig, "ReloadConfig"));
-		ArkApi::GetCommands().AddRconCommand("ArkShop.Reload", ArkShop::Guard(&ReloadConfigRcon, "ReloadConfigRcon"));
+		ArkShop::Registrations::Console("ArkShop.Reload", ArkShop::Guard(&ReloadConfig, "ReloadConfig"));
+		ArkShop::Registrations::Rcon("ArkShop.Reload", ArkShop::Guard(&ReloadConfigRcon, "ReloadConfigRcon"));
+		ArkShop::TimedRewards::Init();
+		ArkShop::active = true;
 	}
 	catch (const std::exception& error)
 	{
+		Unload();
 		Log::GetLog()->critical("ArkShop failed to start: {}", error.what());
 	}
-}
-
-void Unload()
-{
-	// Nothing was registered if Load stopped at the config
-	if (!load_started)
-		return;
-
-	const FString help = ArkShop::GetText("HelpCmd");
-	if (help != ArkApi::Tools::Utf8Decode("No message").c_str())
+	catch (...)
 	{
-		ArkApi::GetCommands().RemoveChatCommand(help);
+		Unload();
+		Log::GetLog()->critical("ArkShop failed to start: unknown error");
 	}
-
-	ArkApi::GetHooks().DisableHook("AShooterGameMode.HandleNewPlayer_Implementation", &Hook_AShooterGameMode_HandleNewPlayer);
-	ArkApi::GetHooks().DisableHook("AShooterGameMode.Logout", &Hook_AShooterGameMode_Logout);
-
-	ArkApi::GetCommands().RemoveConsoleCommand("ArkShop.Reload");
-	ArkApi::GetCommands().RemoveRconCommand("ArkShop.Reload");
-
-	ArkShop::Points::Unload();
-	ArkShop::Store::Unload();
-	ArkShop::Kits::Unload();
-
-	ArkShop::StoreSell::Unload();
 }
 
 extern "C" __declspec(dllexport) void Plugin_Unload()
 {
-	// Stop threads here
-	ArkApi::GetCommands().RemoveOnTimerCallback("RewardTimer");
+	Unload();
 }
 
 BOOL APIENTRY DllMain(HMODULE /*hModule*/, DWORD ul_reason_for_call, LPVOID /*lpReserved*/)

@@ -1,12 +1,14 @@
 #include "TimedRewards.h"
+#include "Registrations.h"
 
 #include <ArkPermissions.h>
 
 namespace ArkShop
 {
-	TimedRewards::TimedRewards()
+	void TimedRewards::Init()
 	{
-		ArkApi::GetCommands().AddOnTimerCallback("RewardTimer", std::bind(&TimedRewards::RewardTimer, this));
+		auto& rewards = Get();
+		Registrations::Timer("RewardTimer", [&rewards] { rewards.RewardTimer(); });
 	}
 
 	TimedRewards& TimedRewards::Get()
@@ -18,6 +20,8 @@ namespace ArkShop
 	void TimedRewards::AddTask(const FString& id, uint64 steam_id, const std::function<void()>& reward_callback,
 							   int interval)
 	{
+		if (!active)
+			return;
 		const auto now = std::chrono::system_clock::now();
 		const auto next_time = now + std::chrono::minutes(interval);
 
@@ -60,6 +64,8 @@ namespace ArkShop
 
 	void TimedRewards::RewardTimer()
 	{
+		if (!active)
+			return;
 		const auto now = std::chrono::system_clock::now();
 
 		for (const auto& data : online_players_)

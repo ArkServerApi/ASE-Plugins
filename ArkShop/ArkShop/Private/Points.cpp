@@ -1,3 +1,4 @@
+#include "Registrations.h"
 #include <Points.h>
 #include <DBHelper.h>
 #include "ArkShop.h"
@@ -13,7 +14,7 @@ namespace ArkShop::Points
 
 	bool AddPoints(int amount, uint64 steam_id)
 	{
-		if (amount <= 0)
+		if (!active || amount <= 0)
 			return false;
 
 		const bool is_added = database->AddPoints(steam_id, amount);
@@ -32,7 +33,7 @@ namespace ArkShop::Points
 
 	bool SpendPoints(int amount, uint64 steam_id)
 	{
-		if (amount <= 0)
+		if (!active || amount <= 0)
 			return false;
 
 		const bool is_spend = database->SpendPoints(steam_id, amount);
@@ -47,17 +48,17 @@ namespace ArkShop::Points
 
 	int GetPoints(uint64 steam_id)
 	{
-		return database->GetPoints(steam_id);
+		return active ? database->GetPoints(steam_id) : 0;
 	}
 
 	int GetTotalSpent(uint64 steam_id)
 	{
-		return database->GetTotalSpent(steam_id);
+		return active ? database->GetTotalSpent(steam_id) : 0;
 	}
 
 	bool RefundPoints(int amount, uint64 steam_id)
 	{
-		if (amount <= 0 || !database)
+		if (!active || amount <= 0)
 			return false;
 
 		if (!database->AddPoints(steam_id, amount))
@@ -80,6 +81,8 @@ namespace ArkShop::Points
 
 	bool SetPoints(uint64 steam_id, int new_amount)
 	{
+		if (!active)
+			return false;
 		const bool is_spend = database->SetPoints(steam_id, new_amount);
 		if (!is_spend)
 			return false;
@@ -92,37 +95,39 @@ namespace ArkShop::Points
 
 	// Chat callbacks
 
-	// Message for a trade whose points couldn't be added to the receiver: the reason and whether the
-	// points came back, in one line. {0} is the amount, {1} the receiver.
-	FString TradeRefundText(bool refunded)
+	static TransferResult Transfer(uint64 sender, uint64 receiver, int amount)
 	{
-		return refunded
-			? GetText("TradeRefunded", "<RichColor Color=\"1, 0, 0, 1\">Couldn't send {0} points to {1}: the shop database couldn't be updated. Your {0} points were returned.</>")
-			: GetText("TradeRefundFailed", "<RichColor Color=\"1, 0, 0, 1\">Couldn't send {0} points to {1}: the shop database couldn't be updated, and your {0} points couldn't be returned. Please tell an admin.</>");
+		if (!active)
+			return TransferResult::Failed;
+
+		const auto result = database->TransferPoints(sender, receiver, amount);
+		if (result == TransferResult::Success)
+		{
+			try
+			{
+				ArkShopUI::UpdatePoints(sender, GetPoints(sender));
+				ArkShopUI::UpdatePoints(receiver, GetPoints(receiver));
+			}
+			catch (...)
+			{
+				Log::GetLog()->error("ArkShop committed a trade but couldn't refresh the UI");
+			}
+		}
+		return result;
 	}
 
-	/**
-	 * \brief Moves the points of a trade. The sender's points are taken first, in one statement that checks the
-	 * balance, so the same points can't be traded twice from two servers. If adding them to the receiver
-	 * fails, they go back to the sender.
-	 * \return True if the trade went through
-	 */
 	bool MoveTradePoints(AShooterPlayerController* sender, uint64 sender_steam_id, uint64 receiver_steam_id, int amount,
 		const FString& receiver_name)
 	{
-		if (!SpendPoints(amount, sender_steam_id))
-		{
-			ArkApi::GetApiUtils().SendChatMessage(sender, GetText("Sender"), *GetText("NoPoints"));
-			return false;
-		}
-
-		if (AddPoints(amount, receiver_steam_id))
+		const auto result = Transfer(sender_steam_id, receiver_steam_id, amount);
+		if (result == TransferResult::Success)
 			return true;
-
-		const bool refunded = RefundPoints(amount, sender_steam_id);
-		Log::GetLog()->error("({} {}) Couldn't add {} points to {}; {} {}", __FILE__, __FUNCTION__, amount, receiver_steam_id,
-			refunded ? "refunded to" : "REFUND FAILED for", sender_steam_id);
-		ArkApi::GetApiUtils().SendChatMessage(sender, GetText("Sender"), *TradeRefundText(refunded), amount, *receiver_name);
+		if (result == TransferResult::InsufficientPoints)
+			ArkApi::GetApiUtils().SendChatMessage(sender, GetText("Sender"), *GetText("NoPoints"));
+		else
+			ArkApi::GetApiUtils().SendChatMessage(sender, GetText("Sender"),
+				*GetText("TradeFailed", "Couldn't confirm the trade of {0} points to {1}. Check your balance before trying again."),
+				amount, *receiver_name);
 		return false;
 	}
 
@@ -609,39 +614,37 @@ namespace ArkShop::Points
 
 	void Init()
 	{
-		auto& commands = ArkApi::GetCommands();
+		Registrations::Chat(GetText("PointsCmd"), ArkShop::Guard(&PrintPoints, "PrintPoints"));
+		Registrations::Chat(GetText("TradeCmd"), ArkShop::Guard(&Trade, "Trade"));
 
-		commands.AddChatCommand(GetText("PointsCmd"), ArkShop::Guard(&PrintPoints, "PrintPoints"));
-		commands.AddChatCommand(GetText("TradeCmd"), ArkShop::Guard(&Trade, "Trade"));
+		Registrations::Console("AddPoints", ArkShop::Guard(&AddPointsCmd, "AddPointsCmd"));
+		Registrations::Console("SetPoints", ArkShop::Guard(&SetPointsCmd, "SetPointsCmd"));
+		Registrations::Console("ChangePoints", ArkShop::Guard(&ChangePointsAmountCmd, "ChangePointsAmountCmd"));
+		Registrations::Console("GetPlayerPoints", ArkShop::Guard(&GetPlayerPointsCmd, "GetPlayerPointsCmd"));
+		Registrations::Console("ResetPoints", ArkShop::Guard(&ResetPointsCmd, "ResetPointsCmd"));
 
-		commands.AddConsoleCommand("AddPoints", ArkShop::Guard(&AddPointsCmd, "AddPointsCmd"));
-		commands.AddConsoleCommand("SetPoints", ArkShop::Guard(&SetPointsCmd, "SetPointsCmd"));
-		commands.AddConsoleCommand("ChangePoints", ArkShop::Guard(&ChangePointsAmountCmd, "ChangePointsAmountCmd"));
-		commands.AddConsoleCommand("GetPlayerPoints", ArkShop::Guard(&GetPlayerPointsCmd, "GetPlayerPointsCmd"));
-		commands.AddConsoleCommand("ResetPoints", ArkShop::Guard(&ResetPointsCmd, "ResetPointsCmd"));
-
-		commands.AddRconCommand("AddPoints", ArkShop::Guard(&AddPointsRcon, "AddPointsRcon"));
-		commands.AddRconCommand("SetPoints", ArkShop::Guard(&SetPointsRcon, "SetPointsRcon"));
-		commands.AddRconCommand("ChangePoints", ArkShop::Guard(&ChangePointsAmountRcon, "ChangePointsAmountRcon"));
-		commands.AddRconCommand("GetPlayerPoints", ArkShop::Guard(&GetPlayerPointsRcon, "GetPlayerPointsRcon"));
+		Registrations::Rcon("AddPoints", ArkShop::Guard(&AddPointsRcon, "AddPointsRcon"));
+		Registrations::Rcon("SetPoints", ArkShop::Guard(&SetPointsRcon, "SetPointsRcon"));
+		Registrations::Rcon("ChangePoints", ArkShop::Guard(&ChangePointsAmountRcon, "ChangePointsAmountRcon"));
+		Registrations::Rcon("GetPlayerPoints", ArkShop::Guard(&GetPlayerPointsRcon, "GetPlayerPointsRcon"));
 	}
 
-	void Unload()
-	{
-		auto& commands = ArkApi::GetCommands();
-
-		commands.RemoveChatCommand(GetText("PointsCmd"));
-		commands.RemoveChatCommand(GetText("TradeCmd"));
-
-		commands.RemoveConsoleCommand("AddPoints");
-		commands.RemoveConsoleCommand("SetPoints");
-		commands.RemoveConsoleCommand("ChangePoints");
-		commands.RemoveConsoleCommand("GetPlayerPoints");
-		commands.RemoveConsoleCommand("ResetPoints");
-
-		commands.RemoveRconCommand("AddPoints");
-		commands.RemoveRconCommand("SetPoints");
-		commands.RemoveRconCommand("ChangePoints");
-		commands.RemoveRconCommand("GetPlayerPoints");
-	}
 } // namespace Points // namespace ArkShop
+
+// Return codes shared with the optional ASE ArkShopUI integration: 0 failed, 1 committed, 2 insufficient points.
+extern "C" __declspec(dllexport) int ArkShop_TransferPoints(uint64 sender, uint64 receiver, int amount)
+{
+	try
+	{
+		switch (ArkShop::Points::Transfer(sender, receiver, amount))
+		{
+		case TransferResult::Success: return 1;
+		case TransferResult::InsufficientPoints: return 2;
+		default: return 0;
+		}
+	}
+	catch (...)
+	{
+		return 0;
+	}
+}

@@ -1,3 +1,4 @@
+#include "Registrations.h"
 #include <Store.h>
 
 #include <Points.h>
@@ -259,6 +260,8 @@ namespace ArkShop::Store
 
 	bool Buy(AShooterPlayerController* player_controller, const FString& item_id, int amount)
 	{
+		if (!ArkShop::active)
+			return false;
 		if (ArkApi::IApiUtils::IsPlayerDead(player_controller))
 		{
 			return false;
@@ -637,19 +640,9 @@ namespace ArkShop::Store
 
 	void Init()
 	{
-		auto& commands = ArkApi::GetCommands();
-
-		commands.AddChatCommand(GetText("BuyCmd"), ArkShop::Guard(&ChatBuy, "ChatBuy"));
-		commands.AddChatCommand(GetText("ShopCmd"), ArkShop::Guard(&ShowItems, "ShowItems"));
-		commands.AddChatCommand(GetText("ShopFindCmd"), ArkShop::Guard(&FindItems, "FindItems"));
+		Registrations::Chat(GetText("BuyCmd"), ArkShop::Guard(&ChatBuy, "ChatBuy"));
+		Registrations::Chat(GetText("ShopCmd"), ArkShop::Guard(&ShowItems, "ShowItems"));
+		Registrations::Chat(GetText("ShopFindCmd"), ArkShop::Guard(&FindItems, "FindItems"));
 	}
 
-	void Unload()
-	{
-		auto& commands = ArkApi::GetCommands();
-
-		commands.RemoveChatCommand(GetText("BuyCmd"));
-		commands.RemoveChatCommand(GetText("ShopCmd"));
-		commands.RemoveChatCommand(GetText("ShopFindCmd"));
-	}
 } // namespace Store // namespace ArkShop

@@ -11,6 +11,7 @@ namespace ArkShop
 {
 	inline nlohmann::json config;
 	inline std::unique_ptr<IDatabase> database;
+	inline bool active = false;
 	inline UClass* NoglinBuffClass = nullptr;
 	inline UClass* NoglinBuffClass2 = nullptr;
 	inline UClass* NoglinBuffClass3 = nullptr;
@@ -43,7 +44,8 @@ namespace ArkShop
 		{
 			try
 			{
-				callback(args...);
+				if (active)
+					callback(args...);
 			}
 			catch (const std::exception& exception)
 			{
@@ -105,6 +107,7 @@ namespace ArkShop
 	{
 		FString command;
 		bool exec_as_admin = false;
+		FString expected_output;
 	};
 
 	/**
@@ -119,7 +122,7 @@ namespace ArkShop
 	/**
 	 * \brief Runs commands made by BuildCommands as the player, as admin for those with ExecuteAsAdmin
 	 */
-	void RunCommands(AShooterPlayerController* player_controller, std::vector<ShopCommand>& commands);
+	bool RunCommands(AShooterPlayerController* player_controller, std::vector<ShopCommand>& commands, bool verify = false);
 	bool IsStoreEnabled(AShooterPlayerController* player_controller);
 	void ToogleStore(bool enabled, const FString& reason = "");
 

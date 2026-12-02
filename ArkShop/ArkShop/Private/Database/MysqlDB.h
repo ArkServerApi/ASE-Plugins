@@ -7,6 +7,8 @@
 #pragma warning(pop)
 
 #include <chrono>
+#include <limits>
+#include <mutex>
 
 #include "IDatabase.h"
 
@@ -170,7 +172,9 @@ public:
 
 		try
 		{
-			return Query(fmt::format("UPDATE {} SET Points = Points + {} WHERE SteamId = {};", table_players_, amount, steam_id));
+			const auto result = Query(fmt::format("UPDATE {} SET Points = Points + {} WHERE SteamId = {} AND Points <= {};",
+				table_players_, amount, steam_id, (std::numeric_limits<int>::max)() - amount));
+			return result && mysql_affected_rows(db_) == 1;
 		}
 		catch (const std::exception& exception)
 		{
@@ -201,6 +205,73 @@ public:
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
 			return false;
+		}
+	}
+
+	TransferResult TransferPoints(uint64 sender, uint64 recipient, int amount) override
+	{
+		if (amount <= 0 || sender == recipient)
+			return TransferResult::Failed;
+
+		std::lock_guard<std::mutex> lock(trade_mutex_);
+		try
+		{
+			if (static_cast<MYSQL*>(trade_db_) == nullptr)
+			{
+				auto options = options_;
+				options.autoreconnect = false;
+				options.timeout = 5;
+				if (!trade_db_.open(options))
+					throw std::runtime_error("couldn't open the ArkShop trade connection");
+			}
+
+			TradeQuery("START TRANSACTION");
+			// Touch the table first to hold its metadata lock while checking the storage engine.
+			int points = 0;
+			if (!TradeQuery(fmt::format("SELECT Points FROM {} WHERE SteamId = {} FOR UPDATE;", table_players_, sender)).get_value(points)
+				|| points < amount)
+			{
+				TradeQuery("ROLLBACK");
+				return TransferResult::InsufficientPoints;
+			}
+
+			std::string table(table_players_.size() * 2 + 1, '\0');
+			const auto size = mysql_real_escape_string(trade_db_, table.data(), table_players_.c_str(),
+				static_cast<unsigned long>(table_players_.size()));
+			table.resize(size);
+			int transactional = 0;
+			if (!TradeQuery(fmt::format(
+				"SELECT COUNT(*) FROM information_schema.TABLES t JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE "
+				"WHERE t.TABLE_SCHEMA = DATABASE() AND t.TABLE_NAME = '{}' AND e.TRANSACTIONS = 'YES';", table))
+				.get_value(transactional) || transactional != 1)
+			{
+				throw std::runtime_error("ArkShop trades require a transactional players table");
+			}
+
+			TradeQuery(fmt::format(
+				"UPDATE {} SET Points = Points - {}, TotalSpent = COALESCE(TotalSpent, 0) + {} WHERE SteamId = {} AND Points >= {};",
+				table_players_, amount, amount, sender, amount));
+			if (mysql_affected_rows(trade_db_) != 1)
+			{
+				TradeQuery("ROLLBACK");
+				return TransferResult::Failed;
+			}
+
+			TradeQuery(fmt::format("UPDATE {} SET Points = Points + {} WHERE SteamId = {} AND Points <= {};",
+				table_players_, amount, recipient, (std::numeric_limits<int>::max)() - amount));
+			if (mysql_affected_rows(trade_db_) != 1)
+			{
+				TradeQuery("ROLLBACK");
+				return TransferResult::Failed;
+			}
+			TradeQuery("COMMIT");
+			return TransferResult::Success;
+		}
+		catch (const std::exception& error)
+		{
+			trade_db_.close(); // The DB rolls back any incomplete transaction on disconnect.
+			Log::GetLog()->error("ArkShop trade database error: {}", error.what());
+			return TransferResult::Failed;
 		}
 	}
 
@@ -253,6 +324,16 @@ public:
 	}
 
 private:
+	daotk::mysql::results TradeQuery(const std::string& sql)
+	{
+		auto result = trade_db_.query(sql);
+		if (!result)
+			throw std::runtime_error(trade_db_.error_message());
+		return result;
+	}
+
+	std::mutex trade_mutex_;
+	daotk::mysql::connection trade_db_;
 	daotk::mysql::connection db_;
 	std::string table_players_;
 
@@ -337,7 +418,7 @@ private:
 			"Points INT DEFAULT 0,"
 			"TotalSpent INT DEFAULT 0,"
 			"PRIMARY KEY(Id),"
-			"UNIQUE INDEX SteamId_UNIQUE (SteamId ASC));", table_players_));
+			"UNIQUE INDEX SteamId_UNIQUE (SteamId ASC)) ENGINE=InnoDB;", table_players_));
 
 		if (!result)
 		{

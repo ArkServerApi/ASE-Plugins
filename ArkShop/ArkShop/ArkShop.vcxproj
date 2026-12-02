@@ -69,6 +69,7 @@
       <AdditionalIncludeDirectories>..\ArkShop\Public;..\Includes;..\..\..\ARK-Server-API\version\Core\Public;..\..\Permissions\Permissions\Public</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
+      <ModuleDefinitionFile>$(ProjectDir)ArkShop.def</ModuleDefinitionFile>
       <SubSystem>Windows</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
@@ -96,6 +97,7 @@
       <AdditionalIncludeDirectories>..\ArkShop\Public;..\Includes;..\..\..\ARK-Server-API\version\Core\Public;..\..\Permissions\Permissions\Public</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
+      <ModuleDefinitionFile>$(ProjectDir)ArkShop.def</ModuleDefinitionFile>
       <SubSystem>Windows</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
@@ -122,6 +124,7 @@ copy "$(SolutionDir)$(PlatformName)\$(ConfigurationName)\*.pdb" "E:\ArkManager\A
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="Private\ArkShop.h" />
+    <ClInclude Include="Private\Registrations.h" />
     <ClInclude Include="Private\Database\IDatabase.h" />
     <ClInclude Include="Private\Database\MysqlDB.h" />
     <ClInclude Include="Private\Database\SqlLiteDB.h" />
@@ -150,6 +153,7 @@ copy "$(SolutionDir)$(PlatformName)\$(ConfigurationName)\*.pdb" "E:\ArkManager\A
   </ItemGroup>
   <ItemGroup>
     <None Include="..\Configs\Commented.json" />
+    <None Include="ArkShop.def" />
     <None Include="..\Configs\config.json" />
     <None Include="..\Configs\PluginInfo.json" />
   </ItemGroup>
