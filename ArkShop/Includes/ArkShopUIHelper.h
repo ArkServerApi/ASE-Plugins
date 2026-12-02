@@ -2,15 +2,16 @@
 
 #include <API/ARK/Ark.h>
 
+// Own macro: redefining the server API's export macro here would change every API header included after this one.
 #ifdef ARKSHOPUI_EXPORTS
-#define ARK_API __declspec(dllexport)
+#define ARKSHOPUI_API __declspec(dllexport)
 #else
-#define ARK_API
+#define ARKSHOPUI_API
 #endif
 
 namespace ArkShopUI
 {
-	inline ARK_API bool RequestUI(AShooterPlayerController* player_controller)
+	inline ARKSHOPUI_API bool RequestUI(AShooterPlayerController* player_controller)
 	{
 		using T = bool (*) (AShooterPlayerController*);
 
@@ -18,12 +19,16 @@ namespace ArkShopUI
 		if (!hmodule)
 			return false;
 
-		T addr = (T)GetProcAddress(hmodule, "RequestUI");
+		T addr = reinterpret_cast<T>(reinterpret_cast<void*>(GetProcAddress(hmodule, "RequestUI")));
+
+		// An ArkShopUI build without this export used to crash the server here
+		if (!addr)
+			return false;
 
 		return addr(player_controller);
 	}
 
-	inline ARK_API bool Reload()
+	inline ARKSHOPUI_API bool Reload()
 	{
 		using T = bool (*) ();
 
@@ -31,12 +36,16 @@ namespace ArkShopUI
 		if (!hmodule)
 			return false;
 
-		T addr = (T)GetProcAddress(hmodule, "Reload");
+		T addr = reinterpret_cast<T>(reinterpret_cast<void*>(GetProcAddress(hmodule, "Reload")));
+
+		// An ArkShopUI build without this export used to crash the server here
+		if (!addr)
+			return false;
 
 		return addr();
 	}
 
-	inline ARK_API bool UpdatePoints(uint64 steam_id, int points)
+	inline ARKSHOPUI_API bool UpdatePoints(uint64 steam_id, int points)
 	{
 		using T = bool (*) (uint64, int);
 
@@ -44,12 +53,16 @@ namespace ArkShopUI
 		if (!hmodule)
 			return false;
 
-		T addr = (T)GetProcAddress(hmodule, "UpdatePoints");
+		T addr = reinterpret_cast<T>(reinterpret_cast<void*>(GetProcAddress(hmodule, "UpdatePoints")));
+
+		// An ArkShopUI build without this export used to crash the server here
+		if (!addr)
+			return false;
 
 		return addr(steam_id, points);
 	}
 
-	inline ARK_API bool PlayerKits(uint64 steam_id, FString kitdata)
+	inline ARKSHOPUI_API bool PlayerKits(uint64 steam_id, FString kitdata)
 	{
 		using T = bool (*) (uint64, FString);
 
@@ -57,7 +70,11 @@ namespace ArkShopUI
 		if (!hmodule)
 			return false;
 
-		T addr = (T)GetProcAddress(hmodule, "PlayerKits");
+		T addr = reinterpret_cast<T>(reinterpret_cast<void*>(GetProcAddress(hmodule, "PlayerKits")));
+
+		// An ArkShopUI build without this export used to crash the server here
+		if (!addr)
+			return false;
 
 		return addr(steam_id, kitdata);
 	}

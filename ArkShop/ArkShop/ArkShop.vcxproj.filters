@@ -27,6 +27,9 @@
     <ClInclude Include="Private\ArkShop.h">
       <Filter>Private</Filter>
     </ClInclude>
+    <ClInclude Include="Private\Registrations.h">
+      <Filter>Private</Filter>
+    </ClInclude>
     <ClInclude Include="Private\json.hpp">
       <Filter>Private</Filter>
     </ClInclude>
@@ -91,6 +94,7 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <None Include="ArkShop.def" />
     <None Include="..\Configs\config.json">
       <Filter>Configs</Filter>
     </None>

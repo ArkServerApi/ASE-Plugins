@@ -1,3 +1,4 @@
+#include "Registrations.h"
 #include <Kits.h>
 
 #include <DBHelper.h>
@@ -8,6 +9,9 @@
 #include "ShopLog.h"
 #include "ArkShopUIHelper.h"
 
+#include <algorithm>
+#include <limits>
+
 namespace ArkShop::Kits
 {
 	DECLARE_HOOK(AShooterCharacter_AuthPostSpawnInit, void, AShooterCharacter*);
@@ -15,25 +19,45 @@ namespace ArkShop::Kits
 	/**
 	 * \brief Returns kits info of specific player
 	 */
-	nlohmann::basic_json<> GetPlayerKitsConfig(uint64 steam_id)
+	nlohmann::basic_json<> GetPlayerKitsConfig(uint64 steam_id, bool& ok)
 	{
-		const std::string kits_config = database->GetPlayerKits(steam_id);
+		ok = false;
 
-		nlohmann::json conf = nlohmann::json::object();
+		std::string kits_config;
+		if (!database->TryGetPlayerKits(steam_id, kits_config))
+		{
+			Log::GetLog()->error("({} {}) Couldn't read the kit data of {}", __FILE__, __FUNCTION__, steam_id);
+			return nlohmann::json::object();
+		}
 
 		try
 		{
-			if (kits_config.length() >= 2 && (kits_config.substr(0, 1) == "{" || kits_config.substr(kits_config.length() - 1, 1) == "}"))
-				conf = nlohmann::json::parse(kits_config);
-			else
-				conf = nlohmann::json::parse("{}");
+			nlohmann::json conf = nlohmann::json::parse(kits_config);
+			if (conf.is_object())
+			{
+				ok = true;
+				return conf;
+			}
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Couldn't parse config: {}", __FILE__, __FUNCTION__, exception.what());
+			Log::GetLog()->error("({} {}) Couldn't parse the kit data of {}: {}", __FILE__, __FUNCTION__, steam_id, exception.what());
+			return nlohmann::json::object();
 		}
 
-		return conf;
+		Log::GetLog()->error("({} {}) The kit data of {} isn't a JSON object", __FILE__, __FUNCTION__, steam_id);
+		return nlohmann::json::object();
+	}
+
+	/**
+	 * \brief Returns kits info of specific player; empty if it couldn't be read. Only for reading: anything
+	 * that saves must use the overload with ok and stop when it is false, or the kits saved back would all
+	 * be DefaultAmount again.
+	 */
+	nlohmann::basic_json<> GetPlayerKitsConfig(uint64 steam_id)
+	{
+		bool ok;
+		return GetPlayerKitsConfig(steam_id, ok);
 	}
 
 	/**
@@ -49,7 +73,9 @@ namespace ArkShop::Kits
 	 */
 	bool IsKitExists(const FString& kit_name)
 	{
-		auto kits_list = config["Kits"];
+		if (!ArkShop::active)
+			return false;
+		const auto& kits_list = config["Kits"];
 
 		std::string kit_name_str = kit_name.ToString();
 
@@ -63,6 +89,8 @@ namespace ArkShop::Kits
 	 */
 	bool ChangeKitAmount(const FString& kit_name, int amount, uint64 steam_id)
 	{
+		if (!ArkShop::active)
+			return false;
 		if (amount == 0)
 		{
 			// We got nothing to change
@@ -73,13 +101,18 @@ namespace ArkShop::Kits
 
 		int new_amount;
 
-		// Kits json config
-		auto player_kit_json = GetPlayerKitsConfig(steam_id);
+		// Kits json config. If it can't be read, change nothing: saving would reset every kit to DefaultAmount
+		bool kits_read;
+		auto player_kit_json = GetPlayerKitsConfig(steam_id, kits_read);
+		if (!kits_read)
+		{
+			return false;
+		}
 
 		auto kit_json_iter = player_kit_json.find(kit_name_str);
 		if (kit_json_iter == player_kit_json.end()) // If kit doesn't exists in player's config
 		{
-			auto kits_list = config["Kits"];
+			const auto& kits_list = config["Kits"];
 
 			auto kit_entry_iter = kits_list.find(kit_name_str);
 			if (kit_entry_iter == kits_list.end())
@@ -91,7 +124,8 @@ namespace ArkShop::Kits
 
 			const int default_amount = kit_entry.value("DefaultAmount", 0);
 
-			new_amount = default_amount + amount;
+			new_amount = static_cast<int>(std::clamp(static_cast<long long>(default_amount) + amount,
+				static_cast<long long>((std::numeric_limits<int>::min)()), static_cast<long long>((std::numeric_limits<int>::max)())));
 		}
 		else
 		{
@@ -99,7 +133,9 @@ namespace ArkShop::Kits
 
 			const int current_amount = kit_json_entry.value("Amount", 0);
 
-			new_amount = current_amount + amount;
+			// 64-bit, capped: an admin ChangeKitAmount could wrap the count around
+			new_amount = static_cast<int>(std::clamp(static_cast<long long>(current_amount) + amount,
+				static_cast<long long>((std::numeric_limits<int>::min)()), static_cast<long long>((std::numeric_limits<int>::max)())));
 		}
 
 		player_kit_json[kit_name_str]["Amount"] = new_amount >= 0 ? new_amount : 0;
@@ -120,12 +156,14 @@ namespace ArkShop::Kits
 	*/
 	bool CanUseKit(AShooterPlayerController* player_controller, uint64 steam_id, const FString& kit_name)
 	{
+		if (!ArkShop::active)
+			return false;
 		if (player_controller == nullptr || ArkApi::IApiUtils::IsPlayerDead(player_controller))
 		{
 			return false;
 		}
 
-		auto kits_list = config["Kits"];
+		const auto& kits_list = config["Kits"];
 
 		std::string kit_name_str = kit_name.ToString();
 
@@ -140,7 +178,13 @@ namespace ArkShop::Kits
 		const int min_level = kit_entry.value("MinLevel", 1);
 		const int max_level = kit_entry.value("MaxLevel", 999);
 
+		// No character while spectating or mid-respawn
 		auto* primal_character = static_cast<APrimalCharacter*>(player_controller->GetPlayerCharacter());
+		if (primal_character == nullptr)
+		{
+			return false;
+		}
+
 		UPrimalCharacterStatusComponent* char_component = primal_character->MyCharacterStatusComponentField();
 		if (char_component == nullptr)
 		{
@@ -194,7 +238,7 @@ namespace ArkShop::Kits
 
 		// Return default amount if player didn't use this kit yet
 
-		auto kits_list = config["Kits"];
+		const auto& kits_list = config["Kits"];
 
 		const auto kit_entry_iter = kits_list.find(kit_name_str);
 		if (kit_entry_iter != kits_list.end())
@@ -214,7 +258,7 @@ namespace ArkShop::Kits
 		auto items_map = kit_entry.value("Items", nlohmann::json::array());
 		for (const auto& item : items_map)
 		{
-			const float quality = item.value("Quality", 0);
+			const float quality = item.value("Quality", 0.f);   // a 0 (int) default would truncate e.g. 2.5 to 2
 			const bool force_blueprint = item.value("ForceBlueprint", false);
 			const int amount = item.value("Amount", 1);
 			std::string blueprint = item.value("Blueprint", "");
@@ -266,8 +310,8 @@ namespace ArkShop::Kits
 			if (!was_admin && exec_as_admin)
 				player_controller->bIsAdmin() = true;
 
-			FString result;
-			((APlayerController*)player_controller)->ConsoleCommand(&result, &fcommand, false);
+			FString command_output;
+			((APlayerController*)player_controller)->ConsoleCommand(&command_output, &fcommand, false);
 
 			if (!was_admin && exec_as_admin)
 				player_controller->bIsAdmin() = false;
@@ -304,7 +348,7 @@ namespace ArkShop::Kits
 
 			std::string kit_name_str = kit_name.ToString();
 
-			auto kits_list = config["Kits"];
+			const auto& kits_list = config["Kits"];
 
 			auto kit_entry_iter = kits_list.find(kit_name_str);
 			if (kit_entry_iter == kits_list.end())
@@ -363,7 +407,7 @@ namespace ArkShop::Kits
 
 		FString kits_str = "";
 
-		auto kits_map = config["Kits"];
+		const auto& kits_map = config["Kits"];
 		for (auto iter = kits_map.begin(); iter != kits_map.end(); ++iter)
 		{
 			const std::string kit_name_str = iter.key();
@@ -399,10 +443,16 @@ namespace ArkShop::Kits
 
 	void InitKitData(uint64 steam_id)
 	{
-		//Kits json config
-		auto player_kit_json = GetPlayerKitsConfig(steam_id);
+		//Kits json config. If it can't be read, save nothing: that would reset every kit to DefaultAmount
+		bool kits_read;
+		auto player_kit_json = GetPlayerKitsConfig(steam_id, kits_read);
+		if (!kits_read)
+		{
+			return;
+		}
 
-		auto kits_map = config["Kits"];
+		bool changed = false;
+		const auto& kits_map = config["Kits"];
 		for (auto iter = kits_map.begin(); iter != kits_map.end(); ++iter)
 		{
 			const std::string kit_name_str = iter.key();
@@ -411,7 +461,7 @@ namespace ArkShop::Kits
 			auto kit_json_iter = player_kit_json.find(kit_name_str);
 			if (kit_json_iter == player_kit_json.end()) // If kit doesn't exists in player's config
 			{
-				auto kits_list = config["Kits"];
+				const auto& kits_list = config["Kits"];
 
 				auto kit_entry_iter = kits_list.find(kit_name_str);
 				if (kit_entry_iter == kits_list.end())
@@ -434,10 +484,16 @@ namespace ArkShop::Kits
 				new_amount = current_amount;
 			}
 
-			player_kit_json[kit_name_str]["Amount"] = new_amount >= 0 ? new_amount : 0;
+			const int saved_amount = new_amount >= 0 ? new_amount : 0;
+			if (kit_json_iter == player_kit_json.end() || kit_json_iter->value("Amount", -1) != saved_amount)
+			{
+				player_kit_json[kit_name_str]["Amount"] = saved_amount;
+				changed = true;
+			}
 		}
 
-		bool returnValue = SaveConfig(player_kit_json.dump(), steam_id);
+		// This runs on every /shop with ArkShopUI: only write when a kit was actually added
+		bool returnValue = !changed || SaveConfig(player_kit_json.dump(), steam_id);
 
 		if (returnValue && ArkApi::Tools::IsPluginLoaded("ArkShopUI"))
 		{
@@ -485,6 +541,13 @@ namespace ArkShop::Kits
 		if (ArkApi::IApiUtils::IsPlayerDead(player_controller))
 			return;
 
+		// Same checks as /buy and /kit: store closed, unconscious, carried, handcuffed, under a Noglin
+		if (!IsStoreEnabled(player_controller))
+			return;
+
+		if (ShouldPreventStoreUse(player_controller))
+			return;
+
 		TArray<FString> parsed;
 		message->ParseIntoArray(parsed, L" ", true);
 
@@ -516,12 +579,12 @@ namespace ArkShop::Kits
 					return;
 				}
 
-				if (amount <= 0)
+				if (amount <= 0 || !IsAmountAllowed(player_controller, amount))
 				{
 					return;
 				}
 
-				auto kits_list = config["Kits"];
+				const auto& kits_list = config["Kits"];
 
 				auto kit_entry_iter = kits_list.find(kit_name_str);
 				if (kit_entry_iter == kits_list.end())
@@ -541,15 +604,24 @@ namespace ArkShop::Kits
 					return;
 				}
 
-				const int final_price = price * amount;
-				if (final_price <= 0)
+				// 64-bit, so a large amount can't wrap the price around to something cheap
+				int final_price;
+				if (price < 0 || !MultiplyAmount(price, amount, final_price) || final_price <= 0)
 				{
 					return;
 				}
 
-				if (Points::GetPoints(steam_id) >= final_price && Points::SpendPoints(final_price, steam_id))
+				if (Points::SpendPoints(final_price, steam_id))
 				{
-					ChangeKitAmount(kit_name, amount, steam_id);
+					if (!ChangeKitAmount(kit_name, amount, steam_id))
+					{
+						// The kit couldn't be saved: give the points back instead of keeping them for nothing
+						Log::GetLog()->error("({} {}) Couldn't add kit {} x{} for {}; refunding {} points", __FILE__, __FUNCTION__,
+							kit_name.ToString(), amount, steam_id, final_price);
+						Points::RefundPoints(final_price, steam_id);
+						ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *GetText("RefundError"));
+						return;
+					}
 
 					ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"),
 						*GetText("BoughtKit"), *kit_name);
@@ -606,8 +678,8 @@ namespace ArkShop::Kits
 
 			if (DBHelper::IsPlayerExists(steam_id))
 			{
-				bool result = ChangeKitAmount(kit_name, amount, steam_id);
-				if (result)
+				bool succeeded = ChangeKitAmount(kit_name, amount, steam_id);
+				if (succeeded)
 				{
 					auto playerKits = GetPlayerKitsConfig(steam_id);
 					int total_amount = playerKits.value(kit_name.ToString(), nlohmann::json::object()).value("Amount", 0);
@@ -620,7 +692,7 @@ namespace ArkShop::Kits
 						*receivedKitsText, amount, *kit_name, total_amount);
 				}
 
-				return result;
+				return succeeded;
 			}
 		}
 
@@ -634,9 +706,9 @@ namespace ArkShop::Kits
 		const auto shooter_controller = static_cast<AShooterPlayerController*>(controller);
 
 		uint64 parsedSteamId;
-		const bool result = ChangeKitAmountCbk(*cmd, &parsedSteamId);
+		const bool succeeded = ChangeKitAmountCbk(*cmd, &parsedSteamId);
 
-		if (result)
+		if (succeeded)
 		{
 			const uint64 executorSteamId = ArkApi::IApiUtils::GetSteamIdFromController(shooter_controller);
 			if (executorSteamId != parsedSteamId)
@@ -681,8 +753,8 @@ namespace ArkShop::Kits
 	{
 		FString reply;
 
-		const bool result = ChangeKitAmountCbk(rcon_packet->Body, nullptr);
-		if (result)
+		const bool succeeded = ChangeKitAmountCbk(rcon_packet->Body, nullptr);
+		if (succeeded)
 		{
 			reply = "Successfully changed kit amount";
 		}
@@ -699,7 +771,12 @@ namespace ArkShop::Kits
 	void Hook_AShooterCharacter_AuthPostSpawnInit(AShooterCharacter* _this)
 	{
 		AShooterCharacter_AuthPostSpawnInit_original(_this);
+		if (!active)
+			return;
 
+		// Runs on every spawn: nothing here may throw out of the hook
+		try
+		{
 		AShooterPlayerController* player = ArkApi::GetApiUtils().FindControllerFromCharacter(static_cast<AShooterCharacter*>(_this));
 		if (player != nullptr)
 		{
@@ -733,37 +810,25 @@ namespace ArkShop::Kits
 				}
 			}
 		}
+		}
+		catch (const std::exception& exception)
+		{
+			Log::GetLog()->error("({} {}) Unexpected error {}", __FILE__, __FUNCTION__, exception.what());
+		}
 	}
 
 	void Init()
 	{
-		auto& commands = ArkApi::GetCommands();
+		Registrations::Chat(GetText("KitCmd"), ArkShop::Guard(&Kit, "Kit"));
+		Registrations::Chat(GetText("BuyKitCmd"), ArkShop::Guard(&BuyKit, "BuyKit"));
 
-		commands.AddChatCommand(GetText("KitCmd"), &Kit);
-		commands.AddChatCommand(GetText("BuyKitCmd"), &BuyKit);
+		Registrations::Console("ChangeKitAmount", ArkShop::Guard(&ChangeKitAmountCmd, "ChangeKitAmountCmd"));
+		Registrations::Console("ResetKits", ArkShop::Guard(&ResetKitsCmd, "ResetKitsCmd"));
 
-		commands.AddConsoleCommand("ChangeKitAmount", &ChangeKitAmountCmd);
-		commands.AddConsoleCommand("ResetKits", &ResetKitsCmd);
+		Registrations::Rcon("ChangeKitAmount", ArkShop::Guard(&ChangeKitAmountRcon, "ChangeKitAmountRcon"));
 
-		commands.AddRconCommand("ChangeKitAmount", &ChangeKitAmountRcon);
-
-		ArkApi::GetHooks().SetHook("AShooterCharacter.AuthPostSpawnInit", &Hook_AShooterCharacter_AuthPostSpawnInit,
+		Registrations::Hook("AShooterCharacter.AuthPostSpawnInit", &Hook_AShooterCharacter_AuthPostSpawnInit,
 			&AShooterCharacter_AuthPostSpawnInit_original);
 	}
 
-	void Unload()
-	{
-		auto& commands = ArkApi::GetCommands();
-
-		commands.RemoveChatCommand(GetText("KitCmd"));
-		commands.RemoveChatCommand(GetText("BuyKitCmd"));
-
-		commands.RemoveConsoleCommand("ChangeKitAmount");
-		commands.RemoveConsoleCommand("ResetKits");
-
-		commands.RemoveRconCommand("ChangeKitAmount");
-
-		ArkApi::GetHooks().DisableHook("AShooterCharacter.AuthPostSpawnInit",
-			&Hook_AShooterCharacter_AuthPostSpawnInit);
-	}
 } // namespace Kits // namespace ArkShop

@@ -36,6 +36,7 @@
       }
     },
     "ItemsPerPage": 15,
+    "MaxAmountPerCommand": 1000, // Highest amount a player can buy, sell or buy kits of in one command
     "ShopDisplayTime": 15.0,
     "ShopTextSize": 1.3,
     "DbPathOverride": "",
@@ -347,6 +348,34 @@
       "Price": 10,
       "Amount": 100,
       "Blueprint": "Blueprint'/Game/Mods/Stack50/Resources/PrimalItemResource_Stone_Child.PrimalItemResource_Stone_Child'"
+    },
+    "ingots": {
+      "Type": "item",
+      "Description": "200x metal for 20x metal ingot",
+      "Price": 0, // Points paid out; 0 allowed when "Gives" is set
+      "Amount": 200,
+      "Blueprint": "Blueprint'/Game/PrimalEarth/CoreBlueprints/Resources/PrimalItemResource_Metal.PrimalItemResource_Metal'",
+      "Gives": [ // Items given in exchange, same fields as a shop item's "Items"
+        {
+          "Blueprint": "Blueprint'/Game/PrimalEarth/CoreBlueprints/Resources/PrimalItemResource_MetalIngot.PrimalItemResource_MetalIngot'",
+          "Amount": 20,
+          "Quality": 0,
+          "ForceBlueprint": false
+        }
+      ]
+    },
+    "manticore_gamma": {
+      "Type": "item",
+      "Description": "1x Manticore trophy (gamma) for the gamma Manticore win",
+      "Price": 0,
+      "Amount": 1,
+      "Blueprint": "Blueprint'/Game/ScorchedEarth/Structures/TrophyHeads/Manticore_Trophy/PrimalItemTrophy_Manticore_Gamma.PrimalItemTrophy_Manticore_Gamma'",
+      "Commands": [ // Run once per unit sold; {steamid} {playerid} {tribeid}
+        {
+          "Command": "DefeatBoss {playerid} Manticore 0",
+          "ExecuteAsAdmin": true
+        }
+      ]
     }
   },
   "Messages": {
@@ -399,6 +428,10 @@
     "ShopMessage": "Usage: /buy id amount",
     "HelpMessage": "This is shop help message",
     "RefundError": "Points refunded due to an error",
+    "ConfigError": "<RichColor Color=\"1, 0, 0, 1\">This isn't set up correctly. Please tell an admin.</>",
+    "AmountTooHigh": "<RichColor Color=\"1, 0, 0, 1\">The amount can't be higher than {0}</>",
+    "TradeRefunded": "<RichColor Color=\"1, 0, 0, 1\">Couldn't send {0} points to {1}: the shop database couldn't be updated. Your {0} points were returned.</>",
+    "TradeRefundFailed": "<RichColor Color=\"1, 0, 0, 1\">Couldn't send {0} points to {1}: the shop database couldn't be updated, and your {0} points couldn't be returned. Please tell an admin.</>",
     "ShopFindCmd": "/shopfind",
     "ShopFindUsage": "Usage: /shopfind searchterm",
     "ShopFindNotFound": "No items matched your search",

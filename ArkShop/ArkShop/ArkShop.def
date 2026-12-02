@@ -1,0 +1,23 @@
+LIBRARY ArkShop
+EXPORTS
+    ; Keep the existing ASE export ordinals stable for plugins built against ArkShop.
+    ??0ITimedRewards@ArkShop@@QEAA@AEBV01@@Z @1
+    ??0ITimedRewards@ArkShop@@QEAA@XZ @2
+    ??1ITimedRewards@ArkShop@@UEAA@XZ @3
+    ??4ITimedRewards@ArkShop@@QEAAAEAV01@AEBV01@@Z @4
+    ??_7ITimedRewards@ArkShop@@6B@ @5 DATA
+    ?AddPoints@Points@ArkShop@@YA_NH_K@Z @6
+    ?Buy@Store@ArkShop@@YA_NPEAUAShooterPlayerController@@AEBVFString@@H@Z @7
+    ?CanUseKit@Kits@ArkShop@@YA_NPEAUAShooterPlayerController@@_KAEBVFString@@@Z @8
+    ?ChangeKitAmount@Kits@ArkShop@@YA_NAEBVFString@@H_K@Z @9
+    ?GetPoints@Points@ArkShop@@YAH_K@Z @10
+    ?GetTimedRewards@ArkShop@@YAAEAVITimedRewards@1@XZ @11
+    ?IsKitExists@Kits@ArkShop@@YA_NAEBVFString@@@Z @12
+    ?IsPlayerExists@DBHelper@ArkShop@@YA_N_K@Z @13
+    ?IsStoreEnabled@Store@ArkShop@@YA_NPEAUAShooterPlayerController@@@Z @14
+    ?SetPoints@Points@ArkShop@@YA_N_KH@Z @15
+    ?SpendPoints@Points@ArkShop@@YA_NH_K@Z @16
+    ?ToogleStore@Store@ArkShop@@YAX_NAEBVFString@@@Z @17
+    Plugin_Unload @18
+    ?RefundPoints@Points@ArkShop@@YA_NH_K@Z @19
+    ArkShop_TransferPoints @20

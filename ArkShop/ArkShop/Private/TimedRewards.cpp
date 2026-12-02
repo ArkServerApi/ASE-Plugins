@@ -1,12 +1,14 @@
 #include "TimedRewards.h"
+#include "Registrations.h"
 
 #include <ArkPermissions.h>
 
 namespace ArkShop
 {
-	TimedRewards::TimedRewards()
+	void TimedRewards::Init()
 	{
-		ArkApi::GetCommands().AddOnTimerCallback("RewardTimer", std::bind(&TimedRewards::RewardTimer, this));
+		auto& rewards = Get();
+		Registrations::Timer("RewardTimer", [&rewards] { rewards.RewardTimer(); });
 	}
 
 	TimedRewards& TimedRewards::Get()
@@ -16,16 +18,18 @@ namespace ArkShop
 	}
 
 	void TimedRewards::AddTask(const FString& id, uint64 steam_id, const std::function<void()>& reward_callback,
-	                           int interval)
+							   int interval)
 	{
+		if (!active)
+			return;
 		const auto now = std::chrono::system_clock::now();
 		const auto next_time = now + std::chrono::minutes(interval);
 
 		const auto iter = std::find_if(online_players_.begin(), online_players_.end(),
-		                               [steam_id](const std::shared_ptr<OnlinePlayersData>& data) -> bool
-		                               {
-			                               return data->steam_id == steam_id;
-		                               });
+									   [steam_id](const std::shared_ptr<OnlinePlayersData>& data) -> bool
+									   {
+										   return data->steam_id == steam_id;
+									   });
 
 		if (iter != online_players_.end())
 		{
@@ -46,20 +50,22 @@ namespace ArkShop
 	void TimedRewards::RemovePlayer(uint64 steam_id)
 	{
 		const auto iter = std::find_if(online_players_.begin(), online_players_.end(),
-		                               [steam_id](const std::shared_ptr<OnlinePlayersData>& data) -> bool
-		                               {
-			                               return data->steam_id == steam_id;
-		                               });
+									   [steam_id](const std::shared_ptr<OnlinePlayersData>& data) -> bool
+									   {
+										   return data->steam_id == steam_id;
+									   });
 
 		if (iter != online_players_.end())
 		{
 			online_players_.erase(std::remove(online_players_.begin(), online_players_.end(), *iter),
-			                      online_players_.end());
+								  online_players_.end());
 		}
 	}
 
 	void TimedRewards::RewardTimer()
 	{
+		if (!active)
+			return;
 		const auto now = std::chrono::system_clock::now();
 
 		for (const auto& data : online_players_)
@@ -71,7 +77,16 @@ namespace ArkShop
 				{
 					reward_data.next_reward_time = now + std::chrono::minutes(reward_data.interval);
 
-					reward_data.reward_callback();
+					// One bad reward (a broken TimedPointsReward section after a reload, a database error) must not
+					// end the server or stop the other players' rewards
+					try
+					{
+						reward_data.reward_callback();
+					}
+					catch (const std::exception& exception)
+					{
+						Log::GetLog()->error("({} {}) Timed reward for {} failed: {}", __FILE__, __FUNCTION__, data->steam_id, exception.what());
+					}
 				}
 			}
 		}

@@ -1,3 +1,4 @@
+#include "Registrations.h"
 #include <Store.h>
 
 #include <Points.h>
@@ -17,98 +18,51 @@ namespace ArkShop::Store
 	bool BuyItem(AShooterPlayerController* player_controller, const nlohmann::basic_json<>& item_entry, uint64 steam_id,
 		int amount)
 	{
-		bool success = false;
-
 		if (amount <= 0)
 		{
 			amount = 1;
 		}
 
-		const unsigned price = item_entry["Price"];
-		const int final_price = price * amount;
-		if (final_price <= 0)
+		if (!IsAmountAllowed(player_controller, amount))
 		{
 			return false;
 		}
 
-		const int points = Points::GetPoints(steam_id);
-
-		if (points >= final_price && Points::SpendPoints(final_price, steam_id))
+		// 64-bit, so a large amount can't wrap the price around to something cheap
+		const int price = item_entry.value("Price", 0);
+		int final_price;
+		if (price <= 0 || !MultiplyAmount(price, amount, final_price))
 		{
-			auto items_map = item_entry["Items"];
-			for (const auto& item : items_map)
-			{
-				const float quality = item.value("Quality", 0);
-				const bool force_blueprint = item.value("ForceBlueprint", false);
-				const int default_amount = item.value("Amount", 1);
-				std::string blueprint = item.value("Blueprint", "");
-				int armor = item.value("Armor", 0);
-				int durability = item.value("Durability", 0);
-				int damage = item.value("Damage", 0);
-
-				FString fblueprint(blueprint.c_str());
-
-				UClass* itemClass = UVictoryCore::BPLoadClass(&fblueprint);
-				bool stacksInOne = false;
-				if (itemClass)
-				{
-					UPrimalItem* itemCDO = static_cast<UPrimalItem*>(itemClass->GetDefaultObject(true));
-					if (itemCDO)
-					{
-						stacksInOne = itemCDO->GetMaxItemQuantity(ArkApi::GetApiUtils().GetWorld()) <= 1;
-					}
-				}
-
-				UPrimalInventoryComponent* playerInventory = player_controller->GetPlayerInventoryComponent();
-				if (playerInventory)
-				{
-					if (stacksInOne)
-					{
-						int loops = amount * default_amount;
-						TArray<UPrimalItem*> out_items{};
-						for (int i = 0; i < loops; ++i)
-						{
-							out_items.Add(
-								UPrimalItem::AddNewItem(
-									itemClass,
-									playerInventory,
-									false,
-									false,
-									quality,
-									!force_blueprint,
-									1,
-									force_blueprint,
-									0,
-									false,
-									nullptr,
-									0,
-									false,
-									false
-								)
-							);
-						}
-						ApplyItemStats(out_items, armor, durability, damage);
-					}
-					else
-					{
-						int totalAmount = amount * default_amount;
-						playerInventory->IncrementItemTemplateQuantity(itemClass, totalAmount, true, force_blueprint, nullptr, nullptr, false, false, false, false, true, false, true);
-					}
-				}
-			}
-
-			ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"),
-				*GetText("BoughtItem"));
-
-			success = true;
+			return false;
 		}
-		else
+
+		UPrimalInventoryComponent* inventory = player_controller->GetPlayerInventoryComponent();
+		if (inventory == nullptr)
+		{
+			return false;
+		}
+
+		// Resolve every item before taking any points: a misspelled blueprint used to take the points and give nothing
+		std::vector<ResolvedItem> prepared;
+		if (!ResolveItems(player_controller, item_entry, "Items", amount, prepared))
+		{
+			return false;
+		}
+
+		// Takes the points only if the balance covers them, in one statement
+		if (!Points::SpendPoints(final_price, steam_id))
 		{
 			ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"),
 				*GetText("NoPoints"));
+			return false;
 		}
 
-		return success;
+		GiveItems(inventory, prepared);
+
+		ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"),
+			*GetText("BoughtItem"));
+
+		return true;
 	}
 
 	/**
@@ -118,19 +72,24 @@ namespace ArkShop::Store
 		uint64 steam_id)
 	{
 		bool success = false;
-		const int price = item_entry["Price"];
+		const int price = item_entry.value("Price", 0);
 
-		const int points = Points::GetPoints(steam_id);
-
-		if (points >= price && Points::SpendPoints(price, steam_id))
+		// Checked before taking any points
+		auto* cheat_manager = static_cast<UShooterCheatManager*>(player_controller->CheatManagerField());
+		if (cheat_manager == nullptr)
 		{
-			auto items_map = item_entry["Items"];
-			for (const auto& item : items_map)
+			Log::GetLog()->error("({} {}) No cheat manager for {}; engram not unlocked", __FILE__, __FUNCTION__, steam_id);
+			ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *ConfigErrorText());
+			return false;
+		}
+
+		if (Points::SpendPoints(price, steam_id))
+		{
+			for (const auto& item : item_entry.value("Items", nlohmann::json::array()))
 			{
 				const std::string blueprint = item.value("Blueprint", "");
 				FString fblueprint(blueprint);
 
-				auto* cheat_manager = static_cast<UShooterCheatManager*>(player_controller->CheatManagerField());
 				cheat_manager->UnlockEngram(&fblueprint);
 			}
 
@@ -155,36 +114,18 @@ namespace ArkShop::Store
 		uint64 steam_id)
 	{
 		bool success = false;
-		const int price = item_entry["Price"];
+		const int price = item_entry.value("Price", 0);
 
-		const int points = Points::GetPoints(steam_id);
-
-		if (points >= price && Points::SpendPoints(price, steam_id))
+		// Format the commands before taking any points: a bad placeholder used to throw after the points were spent
+		std::vector<ShopCommand> commands;
+		if (!BuildCommands(player_controller, steam_id, item_entry, "Items", commands))
 		{
-			auto items_map = item_entry["Items"];
-			for (const auto& item : items_map)
-			{
-				const std::string command = item.value("Command", "");
+			return false;
+		}
 
-				const bool exec_as_admin = item.value("ExecuteAsAdmin", false);
-
-				FString fcommand = fmt::format(
-					command, fmt::arg("steamid", steam_id),
-					fmt::arg("playerid", ArkApi::GetApiUtils().GetPlayerID(player_controller)),
-					fmt::arg("tribeid", ArkApi::GetApiUtils().GetTribeID(player_controller))
-				).c_str();
-
-				const bool was_admin = player_controller->bIsAdmin()();
-
-				if (!was_admin && exec_as_admin)
-					player_controller->bIsAdmin() = true;
-
-				FString result;
-				((APlayerController*)player_controller)->ConsoleCommand(&result, &fcommand, false);
-
-				if (!was_admin && exec_as_admin)
-					player_controller->bIsAdmin() = false;
-			}
+		if (Points::SpendPoints(price, steam_id))
+		{
+			RunCommands(player_controller, commands);
 
 			ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"),
 				*GetText("BoughtItem"));
@@ -218,9 +159,7 @@ namespace ArkShop::Store
 		const int stryderchest = item_entry.value("StryderChest", -1);
 		nlohmann::json resourceoverrides = item_entry.value("GachaResources", nlohmann::json());
 
-		const int points = Points::GetPoints(steam_id);
-
-		if (points >= price && Points::SpendPoints(price, steam_id))
+		if (Points::SpendPoints(price, steam_id))
 		{
 			success = ArkShop::GiveDino(player_controller, level, neutered, gender, blueprint, saddleblueprint, preventCryo, stryderhead, stryderchest, resourceoverrides);
 		}
@@ -234,8 +173,9 @@ namespace ArkShop::Store
 			ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *GetText("BoughtDino"));
 		else
 		{
+			// Quietly: AddPoints would also send "You have received points", and TotalSpent goes back down
+			Points::RefundPoints(price, steam_id);
 			ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *GetText("RefundError"));
-			Points::AddPoints(price, steam_id); //refund
 		}
 
 		return success;
@@ -252,13 +192,19 @@ namespace ArkShop::Store
 		const int price = item_entry.value("Price", 0);
 		std::string class_name = item_entry.value("ClassName", "");
 
-		const int points = Points::GetPoints(steam_id);
+		// Checked before taking any points
+		auto* cheatManager = static_cast<UShooterCheatManager*>(player_controller->CheatManagerField());
+		if (cheatManager == nullptr)
+		{
+			Log::GetLog()->error("({} {}) No cheat manager for {}; beacon not summoned", __FILE__, __FUNCTION__, steam_id);
+			ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *ConfigErrorText());
+			return false;
+		}
 
-		if (points >= price && Points::SpendPoints(price, steam_id))
+		if (Points::SpendPoints(price, steam_id))
 		{
 			FString fclass_name(class_name.c_str());
 
-			auto* cheatManager = static_cast<UShooterCheatManager*>(player_controller->CheatManagerField());
 			cheatManager->Summon(&fclass_name);
 
 			ArkApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"),
@@ -284,7 +230,7 @@ namespace ArkShop::Store
 		bool success = false;
 
 		const int price = item_entry.value("Price", 0);
-		const float amount = item_entry.value("Amount", 1);
+		const float amount = item_entry.value("Amount", 1.f);   // an int default would truncate fractional amounts
 		const bool give_to_dino = item_entry.value("GiveToDino", false);
 
 		if (!give_to_dino && ArkApi::IApiUtils::IsRidingDino(player_controller))
@@ -294,9 +240,7 @@ namespace ArkShop::Store
 			return false;
 		}
 
-		const int points = Points::GetPoints(steam_id);
-
-		if (points >= price && Points::SpendPoints(price, steam_id))
+		if (Points::SpendPoints(price, steam_id))
 		{
 			player_controller->AddExperience(amount, false, true);
 
@@ -316,6 +260,8 @@ namespace ArkShop::Store
 
 	bool Buy(AShooterPlayerController* player_controller, const FString& item_id, int amount)
 	{
+		if (!ArkShop::active)
+			return false;
 		if (ArkApi::IApiUtils::IsPlayerDead(player_controller))
 		{
 			return false;
@@ -332,7 +278,7 @@ namespace ArkShop::Store
 
 		if (DBHelper::IsPlayerExists(steam_id))
 		{
-			auto items_list = config["ShopItems"];
+			const auto& items_list = config["ShopItems"];
 
 			auto item_entry_iter = items_list.find(item_id.ToString());
 			if (item_entry_iter == items_list.end())
@@ -378,8 +324,15 @@ namespace ArkShop::Store
 			const int min_level = item_entry.value("MinLevel", 1);
 			const int max_level = item_entry.value("MaxLevel", 999);
 
+			// No character while spectating or mid-respawn
 			auto* primal_character = static_cast<APrimalCharacter*>(player_controller->GetPlayerCharacter());
-			UPrimalCharacterStatusComponent* char_component = primal_character->MyCharacterStatusComponentField();
+			UPrimalCharacterStatusComponent* char_component = primal_character != nullptr
+				? primal_character->MyCharacterStatusComponentField()
+				: nullptr;
+			if (char_component == nullptr)
+			{
+				return false;
+			}
 
 			const int level = char_component->BaseCharacterLevelField() + char_component->ExtraCharacterLevelField();
 			if (level < min_level || level > max_level)
@@ -416,8 +369,8 @@ namespace ArkShop::Store
 
 			if (success)
 			{
-				const unsigned price = item_entry["Price"];
-				const int final_price = price * amount;
+				int final_price = 0;
+				MultiplyAmount(item_entry.value("Price", 0), type == "item" ? amount : 1, final_price);
 
 				const std::wstring log = fmt::format(TEXT("[{}] {}({}) Bought item: '{}' Amount: {} Total Spent Points: {}"),
 					*ArkShop::SetMapName(),
@@ -517,19 +470,21 @@ namespace ArkShop::Store
 			return;
 		}
 
-		auto items_list = config["ShopItems"];
+		const auto& items_list = config["ShopItems"];
 
-		const int items_per_page = config["General"].value("ItemsPerPage", 20);
+		const int items_per_page = GetItemsPerPage();
 		const float display_time = config["General"].value("ShopDisplayTime", 15.0f);
 		const float text_size = config["General"].value("ShopTextSize", 1.3f);
 
-		const unsigned start_index = page * items_per_page;
-		if (start_index >= items_list.size())
+		// 64-bit: a large page number used to wrap around
+		const long long start_index_64 = static_cast<long long>(page) * items_per_page;
+		if (start_index_64 >= static_cast<long long>(items_list.size()))
 		{
 			return;
 		}
 
 		auto start = items_list.begin();
+		const size_t start_index = static_cast<size_t>(start_index_64);
 		advance(start, start_index);
 
 		FString store_str = "";
@@ -544,13 +499,13 @@ namespace ArkShop::Store
 
 			auto item = iter.value();
 
-			const int price = item["Price"];
-			const std::string type = item["Type"];
+			const int price = item.value("Price", 0);
+			const std::string type = item.value("Type", "");
 			const std::wstring description = ArkApi::Tools::Utf8Decode(item.value("Description", "No description"));
 
 			if (type == "dino")
 			{
-				const int level = item["Level"];
+				const int level = item.value("Level", 1);
 
 				store_str += FString::Format(*GetText("StoreListDino"), i + 1, description, level,
 					ArkApi::Tools::Utf8Decode(iter.key()), price);
@@ -608,9 +563,9 @@ namespace ArkShop::Store
 			return;
 		}
 
-		auto items_list = config["ShopItems"];
+		const auto& items_list = config["ShopItems"];
 
-		const int items_per_page = config["General"].value("ItemsPerPage", 20);
+		const int items_per_page = GetItemsPerPage();
 		const float display_time = config["General"].value("ShopDisplayTime", 15.0f);
 		const float text_size = config["General"].value("ShopTextSize", 1.3f);
 
@@ -628,8 +583,8 @@ namespace ArkShop::Store
 			if (findCaseInsensitive(key, searchTerm))
 				found = true;
 
-			const int price = item["Price"];
-			const std::string type = item["Type"];
+			const int price = item.value("Price", 0);
+			const std::string type = item.value("Type", "");
 			const std::wstring description = ArkApi::Tools::Utf8Decode(item.value("Description", "No description"));
 
 			if (!found && findCaseInsensitive(description, searchTerm))
@@ -644,7 +599,7 @@ namespace ArkShop::Store
 				}
 				if (type == "dino")
 				{
-					const int level = item["Level"];
+					const int level = item.value("Level", 1);
 
 					store_str += FString::Format(*GetText("StoreListDino"), i + 1, description, level,
 						ArkApi::Tools::Utf8Decode(iter.key()), price);
@@ -685,19 +640,9 @@ namespace ArkShop::Store
 
 	void Init()
 	{
-		auto& commands = ArkApi::GetCommands();
-
-		commands.AddChatCommand(GetText("BuyCmd"), &ChatBuy);
-		commands.AddChatCommand(GetText("ShopCmd"), &ShowItems);
-		commands.AddChatCommand(GetText("ShopFindCmd"), &FindItems);
+		Registrations::Chat(GetText("BuyCmd"), ArkShop::Guard(&ChatBuy, "ChatBuy"));
+		Registrations::Chat(GetText("ShopCmd"), ArkShop::Guard(&ShowItems, "ShowItems"));
+		Registrations::Chat(GetText("ShopFindCmd"), ArkShop::Guard(&FindItems, "FindItems"));
 	}
 
-	void Unload()
-	{
-		auto& commands = ArkApi::GetCommands();
-
-		commands.RemoveChatCommand(GetText("BuyCmd"));
-		commands.RemoveChatCommand(GetText("ShopCmd"));
-		commands.RemoveChatCommand(GetText("ShopFindCmd"));
-	}
 } // namespace Store // namespace ArkShop

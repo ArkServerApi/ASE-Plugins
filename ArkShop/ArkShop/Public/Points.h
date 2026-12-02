@@ -2,10 +2,13 @@
 
 #include "Base.h"
 
+// Optional entry point for ASE UI consumers. Returns 1 for a committed trade, 2 for
+// insufficient points, or 0 for failure. Call on the game thread.
+extern "C" SHOP_API int ArkShop_TransferPoints(uint64 sender, uint64 recipient, int amount);
+
 namespace ArkShop::Points
 {
 	void Init();
-	void Unload();
 
 	/**
 	* \brief Add points to the specific player
@@ -31,6 +34,13 @@ namespace ArkShop::Points
 	SHOP_API int GetPoints(uint64 steam_id);
 
 	int GetTotalSpent(uint64 steam_id);
+
+	/**
+	* \brief Gives back points taken for something that then failed: adds them without the "received points"
+	* message and takes them off TotalSpent.
+	* \return True if the points were added back
+	*/
+	SHOP_API bool RefundPoints(int amount, uint64 steam_id);
 
 	/**
 	* \brief Change points amount for the specific player
