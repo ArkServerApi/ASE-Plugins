@@ -6,6 +6,9 @@
 #include "DBHelper.h"
 #include "ShopLog.h"
 
+#include <climits>
+#include <cstdint>
+
 namespace ArkShop::StoreSell
 {
 	FString GetItemBlueprint(UPrimalItem* item)
@@ -36,15 +39,23 @@ namespace ArkShop::StoreSell
 	{
 		bool success = false;
 
-		const int price = item_entry.value("Price", 1) * amount;
-		if (price <= 0)
+		const int unit_price = item_entry.value("Price", 1);
+		if (amount <= 0 || unit_price <= 0 || unit_price > INT_MAX / amount)
 		{
 			return false;
 		}
+		const int price = unit_price * amount;
 
 		const FString blueprint = FString(item_entry.value("Blueprint", "").c_str());
-		const int needed_amount = item_entry.value("Amount", 1) * amount;
-		if (needed_amount <= 0)
+		const int unit_amount = item_entry.value("Amount", 1);
+		if (unit_amount <= 0 || unit_amount > INT_MAX / amount)
+		{
+			return false;
+		}
+		const int needed_amount = unit_amount * amount;
+
+		const int current_points = Points::GetPoints(steam_id);
+		if (current_points < 0 || price > INT_MAX - current_points)
 		{
 			return false;
 		}
@@ -55,7 +66,7 @@ namespace ArkShop::StoreSell
 			return false;
 		}
 
-		int item_count = 0;
+		std::int64_t item_count = 0;
 
 		// Count items
 
@@ -92,7 +103,7 @@ namespace ArkShop::StoreSell
 
 				if (item_count > needed_amount)
 				{
-					item->SetQuantity(item_count - needed_amount, true);
+					item->SetQuantity(static_cast<int>(item_count - needed_amount), true);
 					inventory->NotifyClientsItemStatus(item, false, false, true, false, false, nullptr, nullptr, false,
 						false, true);
 				}
