@@ -4,6 +4,8 @@
 #include "ArkShop.h"
 
 #include <fstream>
+#include <climits>
+#include <cstdint>
 
 #include <ArkPermissions.h>
 #include <DBHelper.h>
@@ -677,7 +679,10 @@ bool Hook_AShooterGameMode_HandleNewPlayer(AShooterGameMode* _this, AShooterPlay
 						}
 						else
 						{
-							high_points_amount += points_amount;
+							const std::int64_t total_points = static_cast<std::int64_t>(high_points_amount) + points_amount;
+							if (total_points < INT_MIN || total_points > INT_MAX)
+								return;
+							high_points_amount = static_cast<int>(total_points);
 						}
 					}
 				}
